@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker Login</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+    <video autoplay muted loop id="bg-video">
+        <source src="assets/image/bg1.mp4" type="video/mp4">
+    </video>
+
+    <div class="overlay">
+        <div class="top-banner">
+            <img src="assets/image/alogo.jpg" alt="Logo">
+            <h2>APSYS INDIA Pvt. Ltd.</h2>
+        </div>
+
+        <div class="auth-card">
+            <div id="loginPanel">
+                <h1>Welcome Back</h1>
+                <p class="subtitle">Track Goals, Build Streaks, Earn Rewards</p>
+
+                <div id="loginCredentialsGroup">
+                    <input type="text" id="username" placeholder="Enter Username">
+                    <input type="password" id="password" placeholder="Enter Password">
+                    <button id="loginBtn">Login</button>
+                </div>
+
+                <div id="loginOtpGroup" class="hidden-panel inner-panel" style="margin-top: 15px;">
+                    <p class="subtitle">Verify OTP sent to your registered phone number</p>
+                    <div id="loginOtpDisplayContainer" class="otp-display-container hidden-panel">
+                        <span>OTP: <strong id="loginOtpText"></strong></span>
+                        <button type="button" id="copyLoginOtpBtn" class="copy-btn">📋 Copy</button>
+                    </div>
+                    <input type="text" id="loginOtpInput" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Enter 4-Digit OTP">
+                    <button id="verifyLoginOtpBtn">Verify & Login</button>
+                </div>
+
+                <p class="register-link" style="margin-top: 15px;">
+                    <button type="button" class="text-btn" id="showForgotBtn">Forgot Password?</button>
+                </p>
+
+                <p class="register-link">
+                    New User?
+                    <a href="register.html">Create Account</a>
+                </p>
+            </div>
+
+            <div id="forgotPanel" class="hidden-panel">
+                <h1>Reset Password</h1>
+                <p class="subtitle">Verify your registered phone number</p>
+
+                <input type="tel" id="forgotPhone" placeholder="Enter Registered Phone Number">
+                <button id="sendOtpBtn">Send OTP</button>
+
+                <div id="otpPanel" class="hidden-panel inner-panel">
+                    <div id="forgotOtpDisplayContainer" class="otp-display-container hidden-panel" style="margin-bottom: 8px;">
+                        <span>OTP: <strong id="forgotOtpText"></strong></span>
+                        <button type="button" id="copyForgotOtpBtn" class="copy-btn">📋 Copy</button>
+                    </div>
+                    <input type="text" id="otpInput" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Enter 4-Digit OTP">
+                    <input type="password" id="newPassword" placeholder="Create New Password">
+                    <button id="resetPasswordBtn">Reset Password</button>
+                </div>
+
+                <p class="register-link">
+                    <button type="button" class="text-btn" id="backLoginBtn">Back to Login</button>
+                </p>
+            </div>
+        </div>
+    </div>
+
+<script src="js/api.js"></script>
+<script>
+let generatedOtp = "";
+
+const loginPanel = document.getElementById("loginPanel");
+const forgotPanel = document.getElementById("forgotPanel");
+const otpPanel = document.getElementById("otpPanel");
+
+function getSavedUser(){
+    return JSON.parse(localStorage.getItem("lifeTrackerUser"));
+}
+
+let loginUserId = "";
+let loginTempOtp = "";
+
+function showLogin(){
+    loginPanel.classList.remove("hidden-panel");
+    forgotPanel.classList.add("hidden-panel");
+    otpPanel.classList.add("hidden-panel");
+    document.getElementById("loginCredentialsGroup").classList.remove("hidden-panel");
+    document.getElementById("loginOtpGroup").classList.add("hidden-panel");
+    document.getElementById("loginOtpInput").value = "";
+    document.getElementById("loginOtpDisplayContainer").classList.add("hidden-panel");
+    document.getElementById("loginOtpText").textContent = "";
+    loginTempOtp = "";
+}
+
+function showForgot(){
+    loginPanel.classList.add("hidden-panel");
+    forgotPanel.classList.remove("hidden-panel");
+    document.getElementById("forgotOtpDisplayContainer").classList.add("hidden-panel");
+    document.getElementById("forgotOtpText").textContent = "";
+}
+
+document.getElementById("loginBtn").addEventListener("click", async () => {
+    const username = document.getElementById("username").value.trim();
+    const password = document.getElementById("password").value;
+    
+    if(!username || !password){
+        alert("Please enter username and password.");
+        return;
+    }
+
+    try{
+        const result = await window.lifeTrackerApi.login(username, password);
+        if (result.requiresOtp) {
+            loginUserId = result.userId;
+            document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
+            document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
+            if (result.devOtp) {
+                document.getElementById("loginOtpText").textContent = result.devOtp;
+                document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
+            }
+            return;
+        }
+    }
+    catch(error){
+        console.warn("Database login unavailable, trying local login.", error);
+    }
+
+    const savedUser = getSavedUser();
+
+    if(!savedUser){
+        alert("No account found. Please register first.");
+        return;
+    }
+
+    if(savedUser.name === username && savedUser.password === password){
+        loginUserId = savedUser.userId;
+        loginTempOtp = String(Math.floor(1000 + Math.random() * 9000));
+        document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
+        document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
+        document.getElementById("loginOtpText").textContent = loginTempOtp;
+        document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
+    }
+    else{
+        alert("Invalid Username or Password");
+    }
+});
+
+document.getElementById("verifyLoginOtpBtn").addEventListener("click", async () => {
+    const otp = document.getElementById("loginOtpInput").value.trim();
+    if (!otp) {
+        alert("Please enter OTP.");
+        return;
+    }
+
+    if (loginTempOtp) {
+        if (otp === loginTempOtp) {
+            const savedUser = getSavedUser();
+            localStorage.setItem("currentUser", JSON.stringify(savedUser));
+            localStorage.setItem("lifeTrackerUser", JSON.stringify(savedUser));
+            window.location.href = "dashboard.html";
+        } else {
+            alert("Invalid OTP");
+        }
+        return;
+    }
+
+    try {
+        const result = await window.lifeTrackerApi.verifyLoginOtp(loginUserId, otp);
+        localStorage.setItem("currentUser", JSON.stringify(result.user));
+        localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
+        if (result.alertMsg) {
+            alert(result.alertMsg);
+        }
+        window.location.href = "dashboard.html";
+    } catch (error) {
+        alert(error.message || "Invalid or expired OTP");
+    }
+});
+
+document.getElementById("showForgotBtn").addEventListener("click", showForgot);
+document.getElementById("backLoginBtn").addEventListener("click", showLogin);
+
+document.getElementById("sendOtpBtn").addEventListener("click", async () => {
+    const phone = document.getElementById("forgotPhone").value.trim();
+    try{
+        const result = await window.lifeTrackerApi.requestPasswordReset(phone);
+        generatedOtp = result.devOtp || "";
+        otpPanel.classList.remove("hidden-panel");
+        if (generatedOtp) {
+            document.getElementById("forgotOtpText").textContent = generatedOtp;
+            document.getElementById("forgotOtpDisplayContainer").classList.remove("hidden-panel");
+        }
+        return;
+    }
+    catch(error){
+        console.warn("Database OTP unavailable, trying local OTP.", error);
+    }
+
+    const savedUser = getSavedUser();
+
+    if(!savedUser){
+        alert("No account found. Please register first.");
+        return;
+    }
+
+    if(savedUser.phone !== phone){
+        alert("Phone number does not match this account.");
+        return;
+    }
+
+    generatedOtp = String(Math.floor(1000 + Math.random() * 9000));
+    otpPanel.classList.remove("hidden-panel");
+    document.getElementById("forgotOtpText").textContent = generatedOtp;
+    document.getElementById("forgotOtpDisplayContainer").classList.remove("hidden-panel");
+});
+
+document.getElementById("resetPasswordBtn").addEventListener("click", async () => {
+    const phone = document.getElementById("forgotPhone").value.trim();
+    const otp = document.getElementById("otpInput").value.trim();
+    const newPassword = document.getElementById("newPassword").value;
+
+    try{
+        await window.lifeTrackerApi.resetPassword(phone, otp, newPassword);
+        // Sync local storage user password as well
+        const savedUser = getSavedUser();
+        if(savedUser && savedUser.phone === phone){
+            savedUser.password = newPassword;
+            localStorage.setItem("lifeTrackerUser", JSON.stringify(savedUser));
+        }
+        localStorage.removeItem("currentUser");
+        alert("Password reset successful. Please login.");
+        showLogin();
+        return;
+    }
+    catch(error){
+        console.warn("Database password reset unavailable, trying local reset.", error);
+    }
+
+    const savedUser = getSavedUser();
+
+    if(!savedUser){
+        alert("No account found. Please register first.");
+        return;
+    }
+
+    if(otp !== generatedOtp){
+        alert("Invalid OTP");
+        return;
+    }
+
+    if(newPassword.length < 4){
+        alert("Password must be at least 4 characters.");
+        return;
+    }
+
+    savedUser.password = newPassword;
+    localStorage.setItem("lifeTrackerUser", JSON.stringify(savedUser));
+    localStorage.removeItem("currentUser");
+    alert("Password reset successful. Please login.");
+    showLogin();
+});
+
+function setupCopyButton(btnId, textId) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+        const textElement = document.getElementById(textId);
+        if (!textElement) return;
+        const text = textElement.textContent;
+        navigator.clipboard.writeText(text).then(() => {
+            const oldText = btn.textContent;
+            btn.textContent = "✔ Copied";
+            setTimeout(() => { btn.textContent = oldText; }, 1500);
+        }).catch(err => {
+            console.error("Failed to copy:", err);
+        });
+    });
+}
+
+setupCopyButton("copyLoginOtpBtn", "loginOtpText");
+setupCopyButton("copyForgotOtpBtn", "forgotOtpText");
+</script>
+
+</body>
+</html>

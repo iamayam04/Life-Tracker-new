@@ -1,0 +1,113 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker Register</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+    <video autoplay muted loop id="bg-video">
+        <source src="assets/image/bg1.mp4" type="video/mp4">
+    </video>
+
+    <div class="overlay">
+        <div class="top-banner">
+            <img src="assets/image/alogo.jpg" alt="Logo">
+            <h2>APSYS INDIA Pvt. Ltd.</h2>
+        </div>
+
+        <div class="auth-card">
+            <h1>Create Account</h1>
+            <p class="subtitle">Start Your Journey Today</p>
+
+            <input type="text" id="name" placeholder="Enter Full Name">
+            <input type="email" id="email" placeholder="Enter Email">
+            <input type="tel" id="phone" placeholder="Enter Phone Number">
+            <input type="password" id="password" placeholder="Create Password">
+            <input type="password" id="confirmPassword" placeholder="Confirm Password">
+
+            <button id="registerBtn">Create Account</button>
+
+            <p class="register-link">
+                Already have an account?
+                <a href="login.html">Login</a>
+            </p>
+        </div>
+    </div>
+
+<script src="js/api.js"></script>
+<script>
+const fieldOrder = ["name", "email", "phone", "password", "confirmPassword"];
+
+fieldOrder.forEach((fieldId, index) => {
+    document.getElementById(fieldId).addEventListener("keypress", (event) => {
+        if(event.key !== "Enter"){
+            return;
+        }
+
+        if(index === fieldOrder.length - 1){
+            document.getElementById("registerBtn").click();
+        }
+        else{
+            document.getElementById(fieldOrder[index + 1]).focus();
+        }
+    });
+});
+
+document.getElementById("registerBtn").addEventListener("click", async () => {
+    const name = document.getElementById("name").value.trim();
+    const email = document.getElementById("email").value.trim();
+    const phone = document.getElementById("phone").value.trim();
+    const password = document.getElementById("password").value;
+    const confirmPassword = document.getElementById("confirmPassword").value;
+
+    if(name === "" || email === "" || phone === "" || password === ""){
+        alert("Please fill all fields");
+        return;
+    }
+
+    if(phone.length < 10){
+        alert("Please enter a valid phone number");
+        return;
+    }
+
+    if(password !== confirmPassword){
+        alert("Passwords do not match");
+        return;
+    }
+
+    try{
+        const result = await window.lifeTrackerApi.register({ name, email, phone, password });
+        localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
+        alert("Account Created Successfully in database!");
+        window.location.href = "login.html";
+        return;
+    }
+    catch(error){
+        console.warn("Database register unavailable, saving locally.", error);
+    }
+
+    const userData = {
+        userId: "LT-" + Math.floor(1000 + Math.random() * 9000),
+        name: name,
+        email: email,
+        phone: phone,
+        password: password,
+        xp: 0,
+        coins: 0,
+        streak: 0,
+        rank: "Beginner",
+        theme: "royal-purple",
+        achievements: []
+    };
+
+    localStorage.setItem("lifeTrackerUser", JSON.stringify(userData));
+    alert("Account Created Locally. Start the SQL server to save in database.");
+    window.location.href = "login.html";
+});
+</script>
+
+</body>
+</html>

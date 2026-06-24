@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker Dashboard</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<video autoplay muted loop playsinline id="dashboardVideo">
+    <source id="dashboardVideoSource" src="assets/image/purple .mp4" type="video/mp4">
+</video>
+<div class="dashboard-video-overlay"></div>
+
+<div class="dashboard-container">
+
+    <div class="top-banner">
+        <img src="assets/image/alogo.jpg" alt="Logo">
+        <h2>LifeTracker Dashboard</h2>
+    </div>
+
+    <div class="top-section">
+
+        <div class="profile-card">
+            <button type="button" id="profileMenuBtn" class="profile-menu-trigger" aria-label="Open profile menu">
+                <div class="profile-circle">
+                    <img id="profileImage" src="assets/image/profile.jpg" alt="Profile">
+                </div>
+                <h3 id="displayName">User</h3>
+            </button>
+
+            <div class="stats">
+                <p>XP: <span id="xpValue">0</span></p>
+                <p>Coins: <span id="coinsValue">0</span></p>
+                <p>Streak: <span id="streakValue">0</span></p>
+            </div>
+
+            <div id="profileMenu" class="profile-menu hidden-panel">
+                <select id="themeSelect" class="theme-select">
+                    <option value="royal-purple">Royal Purple</option>
+                    <option value="ocean-blue">Ocean Blue</option>
+                    <option value="ruby-red">Ruby Red</option>
+                    <option value="golden-yellow">Golden Yellow</option>
+                    <option value="emerald-glow">Emerald Glow</option>
+                </select>
+
+                <div class="menu-field collapsible-menu-field">
+                    <button type="button" id="openUsernameBtn" class="field-toggle-btn">Change Username</button>
+                    <div id="usernameEditor" class="field-editor hidden-panel">
+                        <label for="newUsername">Username</label>
+                        <input type="text" id="newUsername" placeholder="Type new username">
+                        <button type="button" id="saveUsernameBtn">Confirm Username</button>
+                    </div>
+                </div>
+
+                <div class="menu-field collapsible-menu-field">
+                    <button type="button" id="openAgeBtn" class="field-toggle-btn">Change Age</button>
+                    <div id="ageEditor" class="field-editor hidden-panel">
+                        <label for="newAge">Age</label>
+                        <input type="number" id="newAge" placeholder="Type your age" min="1" max="120">
+                        <button type="button" id="saveAgeBtn">Confirm Age</button>
+                    </div>
+                </div>
+
+                <div class="menu-field collapsible-menu-field">
+                    <button type="button" id="openPasswordBtn" class="field-toggle-btn">Change Password</button>
+                    <div id="passwordEditor" class="field-editor hidden-panel">
+                        <label for="newUserPassword">Password</label>
+                        <input type="password" id="newUserPassword" placeholder="New Password">
+                        
+                        <div id="passwordChangeOtpGroup" class="hidden-panel" style="margin-top: 10px;">
+                            <div id="passwordChangeOtpDisplayContainer" class="otp-display-container hidden-panel" style="margin-bottom: 8px;">
+                                <span>OTP: <strong id="passwordChangeOtpText"></strong></span>
+                                <button type="button" id="copyPasswordChangeOtpBtn" class="copy-btn">📋 Copy</button>
+                            </div>
+                            <label for="passwordChangeOtp">Enter OTP</label>
+                            <input type="text" id="passwordChangeOtp" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Enter 4-Digit OTP">
+                        </div>
+                        
+                        <button type="button" id="generatePasswordOtpBtn" style="margin-top: 10px;">Generate OTP</button>
+                        <button type="button" id="savePasswordBtn" class="hidden-panel" style="margin-top: 10px;">Confirm Password</button>
+                    </div>
+                </div>
+
+                <label for="photoUpload" class="menu-action upload-action">Change Profile Pic</label>
+                <input type="file" id="photoUpload" accept="image/*" hidden>
+
+                <button type="button" id="logoutBtn" class="logout-btn">Logout</button>
+            </div>
+        </div>
+
+        <div class="graph-card">
+            <div class="date-row">
+                <div class="date-display">
+                    <div class="date-title-row">
+                        <h3 id="currentDate">Loading Date...</h3>
+                        <button type="button" id="dateEditBtn" class="date-edit-btn" aria-label="Update date">Update</button>
+                    </div>
+                    <div id="dateEditor" class="date-editor hidden-panel">
+                        <input type="date" id="dateInput">
+                        <button type="button" id="confirmDateBtn" class="confirm-date-btn" aria-label="Confirm date">✅</button>
+                    </div>
+                </div>
+
+                <p id="greetingText" class="date-greeting">Hey, User</p>
+                <span id="currentDay">Day</span>
+            </div>
+
+            <div class="analytics-grid">
+                <div class="analytics-card">
+                    <h4>Overall Progress</h4>
+                    <p id="overallProgress">0%</p>
+                </div>
+
+                <div class="analytics-card">
+                    <h4>Current Streak</h4>
+                    <p id="currentStreak">0</p>
+                </div>
+
+                <div class="analytics-card">
+                    <h4>Completed Today</h4>
+                    <p id="completedToday">0</p>
+                </div>
+
+                <div class="analytics-card">
+                    <h4>Total Habits</h4>
+                    <p id="totalHabits">0</p>
+                </div>
+            </div>
+
+            <div class="habit-graph" id="habitGraph"></div>
+            <div class="line-chart-panel">
+                <h4>Weekly Trend</h4>
+                <svg id="lineChart" viewBox="0 0 700 180" role="img" aria-label="Weekly habit trend"></svg>
+            </div>
+
+            <div class="add-habit-section">
+                <input type="text" id="habitInput" placeholder="Enter New Habit">
+                <button id="addHabitBtn">Add Habit</button>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="reminders-card">
+        <h2>My Reminders</h2>
+        <div class="add-reminder-section">
+            <div class="reminder-input-row">
+                <input type="text" id="reminderInput" placeholder="Enter New Reminder (e.g. Drink Water)">
+            </div>
+            <div class="reminder-controls-row">
+                <div class="reminder-toggle-item">
+                    <label class="reminder-checkbox-label">
+                        <input type="checkbox" id="reminderDateCheck">
+                        <span>Set Date</span>
+                    </label>
+                    <input type="date" id="reminderDateInput" class="reminder-date-picker" disabled>
+                </div>
+                <div class="reminder-toggle-item">
+                    <label class="reminder-checkbox-label">
+                        <input type="checkbox" id="reminderTimeCheck" checked>
+                        <span>Set Time</span>
+                    </label>
+                    <div class="time-picker-group" id="reminderTimePickerGroup">
+                        <select id="reminderHourSelect" class="reminder-time-select">
+                            <option value="12">12</option>
+                            <option value="01" selected>01</option>
+                            <option value="02">02</option>
+                            <option value="03">03</option>
+                            <option value="04">04</option>
+                            <option value="05">05</option>
+                            <option value="06">06</option>
+                            <option value="07">07</option>
+                            <option value="08">08</option>
+                            <option value="09">09</option>
+                            <option value="10">10</option>
+                            <option value="11">11</option>
+                        </select>
+                        <span class="time-colon">:</span>
+                        <select id="reminderMinuteSelect" class="reminder-time-select"></select>
+                        <select id="reminderAmpmSelect" class="reminder-time-select">
+                            <option value="AM" selected>AM</option>
+                            <option value="PM">PM</option>
+                        </select>
+                    </div>
+                </div>
+                <button id="addReminderBtn">Add Reminder</button>
+            </div>
+        </div>
+        <div class="reminders-list-container">
+            <table id="reminderTable">
+                <thead>
+                    <tr>
+                        <th style="text-align: left; padding-left: 20px;">Reminder</th>
+                        <th>Date & Time</th>
+                        <th style="width: 100px;">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="reminderBody">
+                    <tr><td colspan="3" class="empty-state">No reminders set.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="habit-card">
+        <h2>Weekly Habit Tracker</h2>
+
+        <table id="habitTable">
+            <thead>
+                <tr>
+                    <th>Habit</th>
+                    <th data-day="Mon">Mon</th>
+                    <th data-day="Tue">Tue</th>
+                    <th data-day="Wed">Wed</th>
+                    <th data-day="Thu">Thu</th>
+                    <th data-day="Fri">Fri</th>
+                    <th data-day="Sat">Sat</th>
+                    <th data-day="Sun">Sun</th>
+                    <th>%</th>
+                </tr>
+            </thead>
+
+            <tbody id="habitBody"></tbody>
+        </table>
+    </div>
+
+</div>
+
+<!-- Toast Notification Container -->
+<div id="toastContainer" class="toast-container"></div>
+
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+
+</body>
+</html>
+
+
+
+
