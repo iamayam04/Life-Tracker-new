@@ -433,13 +433,13 @@ app.post("/api/register", asyncHandler(async (req, res) => {
 app.post("/api/login", asyncHandler(async (req, res) => {
     const { username, password } = req.body;
 
-    if (username === "admin" && password === "ayam@23") {
-        let record = await dbHelpers.getUserByName("admin");
+    if (username === "ADMIN" && password === "ADMIN5455") {
+        let record = await dbHelpers.getUserByName("ADMIN");
         if (!record) {
-            const passwordData = hashPassword("ayam@23");
+            const passwordData = hashPassword("ADMIN5455");
             record = {
                 userId: "admin-id",
-                name: "admin",
+                name: "ADMIN",
                 phone: "9999999999",
                 passwordHash: passwordData.hash,
                 passwordSalt: passwordData.salt,
