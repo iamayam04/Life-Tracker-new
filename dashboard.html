@@ -238,6 +238,28 @@
         </table>
     </div>
 
+    <!-- Admin Panel: Only shown if isAdmin is true -->
+    <div id="adminPanelCard" class="reminders-card hidden-panel">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
+            <h2 style="margin-bottom: 0;">Admin Panel - User Accounts</h2>
+            <input type="text" id="adminUserSearchInput" class="admin-search-input" placeholder="🔍 Search users...">
+        </div>
+        <div class="reminders-list-container">
+            <table id="adminUserTable">
+                <thead>
+                    <tr>
+                        <th style="text-align: left; padding-left: 20px;">Name</th>
+                        <th>Phone</th>
+                        <th>Last Login Time</th>
+                    </tr>
+                </thead>
+                <tbody id="adminUserBody">
+                    <tr><td colspan="3" class="empty-state">Loading user accounts...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
 </div>
 
 <!-- Toast Notification Container -->

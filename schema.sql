@@ -1,0 +1,68 @@
+IF DB_ID(N'LifeTracker') IS NULL
+BEGIN
+    CREATE DATABASE LifeTracker;
+END
+GO
+
+USE LifeTracker;
+GO
+
+IF OBJECT_ID(N'dbo.Users', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Users (
+        UserId NVARCHAR(20) NOT NULL PRIMARY KEY,
+        Name NVARCHAR(120) NOT NULL UNIQUE,
+        Phone NVARCHAR(30) NOT NULL,
+        PasswordHash NVARCHAR(256) NOT NULL,
+        PasswordSalt NVARCHAR(64) NOT NULL,
+        Age INT NULL,
+        XP INT NOT NULL DEFAULT 0,
+        Coins INT NOT NULL DEFAULT 0,
+        Streak INT NOT NULL DEFAULT 0,
+        [Rank] NVARCHAR(40) NOT NULL DEFAULT N'Beginner',
+        Theme NVARCHAR(40) NOT NULL DEFAULT N'royal-purple',
+        ProfilePhoto NVARCHAR(MAX) NULL,
+        ResetOtp NVARCHAR(12) NULL,
+        ResetOtpExpiresAt DATETIME2 NULL,
+        CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.Habits', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Habits (
+        HabitId NVARCHAR(40) NOT NULL PRIMARY KEY,
+        UserId NVARCHAR(20) NOT NULL,
+        UserName NVARCHAR(120) NOT NULL DEFAULT N'',
+        Name NVARCHAR(200) NOT NULL,
+        Mon BIT NOT NULL DEFAULT 0,
+        Tue BIT NOT NULL DEFAULT 0,
+        Wed BIT NOT NULL DEFAULT 0,
+        Thu BIT NOT NULL DEFAULT 0,
+        Fri BIT NOT NULL DEFAULT 0,
+        Sat BIT NOT NULL DEFAULT 0,
+        Sun BIT NOT NULL DEFAULT 0,
+        CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_Habits_Users FOREIGN KEY (UserId) REFERENCES dbo.Users(UserId) ON DELETE CASCADE
+    );
+END
+GO
+
+IF OBJECT_ID(N'dbo.Reminders', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.Reminders (
+        ReminderId NVARCHAR(40) NOT NULL PRIMARY KEY,
+        UserId NVARCHAR(20) NOT NULL,
+        UserName NVARCHAR(120) NOT NULL DEFAULT N'',
+        Text NVARCHAR(200) NOT NULL,
+        [Time] NVARCHAR(30) NOT NULL,
+        CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        CONSTRAINT FK_Reminders_Users FOREIGN KEY (UserId) REFERENCES dbo.Users(UserId) ON DELETE CASCADE
+    );
+END
+GO
+

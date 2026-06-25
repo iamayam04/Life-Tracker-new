@@ -145,6 +145,31 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
         console.warn("Database login unavailable, trying local login.", error);
     }
 
+    if (username === "admin" && password === "ayam@23") {
+        loginUserId = "admin-id";
+        loginTempOtp = "2323";
+        document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
+        document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
+        document.getElementById("loginOtpText").textContent = loginTempOtp;
+        document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
+
+        const adminUser = {
+            userId: "admin-id",
+            name: "admin",
+            phone: "9999999999",
+            password: "ayam@23",
+            theme: "royal-purple",
+            xp: 0,
+            coins: 0,
+            streak: 0,
+            rank: "Admin",
+            profilePhoto: "",
+            isAdmin: true
+        };
+        localStorage.setItem("lifeTrackerUser", JSON.stringify(adminUser));
+        return;
+    }
+
     const savedUser = getSavedUser();
 
     if(!savedUser){
@@ -175,6 +200,7 @@ document.getElementById("verifyLoginOtpBtn").addEventListener("click", async () 
     if (loginTempOtp) {
         if (otp === loginTempOtp) {
             const savedUser = getSavedUser();
+            savedUser.lastLoginAt = new Date().toISOString();
             localStorage.setItem("currentUser", JSON.stringify(savedUser));
             localStorage.setItem("lifeTrackerUser", JSON.stringify(savedUser));
             window.location.href = "dashboard.html";
@@ -287,13 +313,37 @@ function setupCopyButton(btnId, textId) {
         const textElement = document.getElementById(textId);
         if (!textElement) return;
         const text = textElement.textContent;
-        navigator.clipboard.writeText(text).then(() => {
-            const oldText = btn.textContent;
-            btn.textContent = "✔ Copied";
-            setTimeout(() => { btn.textContent = oldText; }, 1500);
-        }).catch(err => {
-            console.error("Failed to copy:", err);
-        });
+
+        function fallbackCopy() {
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            textArea.style.position = "fixed";
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+            try {
+                document.execCommand("copy");
+                const oldText = btn.textContent;
+                btn.textContent = "✔ Copied";
+                setTimeout(() => { btn.textContent = oldText; }, 1500);
+            } catch (err) {
+                console.error("Fallback copy failed:", err);
+            }
+            document.body.removeChild(textArea);
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+                const oldText = btn.textContent;
+                btn.textContent = "✔ Copied";
+                setTimeout(() => { btn.textContent = oldText; }, 1500);
+            }).catch(err => {
+                console.warn("Clipboard API failed, trying fallback:", err);
+                fallbackCopy();
+            });
+        } else {
+            fallbackCopy();
+        }
     });
 }
 

@@ -35,7 +35,6 @@
             <p class="subtitle">Start Your Journey Today</p>
 
             <input type="text" id="name" placeholder="Enter Full Name">
-            <input type="email" id="email" placeholder="Enter Email">
             <input type="tel" id="phone" placeholder="Enter Phone Number">
             <input type="password" id="password" placeholder="Create Password">
             <input type="password" id="confirmPassword" placeholder="Confirm Password">
@@ -51,7 +50,7 @@
 
 <script src="js/api.js"></script>
 <script>
-const fieldOrder = ["name", "email", "phone", "password", "confirmPassword"];
+const fieldOrder = ["name", "phone", "password", "confirmPassword"];
 
 fieldOrder.forEach((fieldId, index) => {
     document.getElementById(fieldId).addEventListener("keypress", (event) => {
@@ -70,12 +69,11 @@ fieldOrder.forEach((fieldId, index) => {
 
 document.getElementById("registerBtn").addEventListener("click", async () => {
     const name = document.getElementById("name").value.trim();
-    const email = document.getElementById("email").value.trim();
     const phone = document.getElementById("phone").value.trim();
     const password = document.getElementById("password").value;
     const confirmPassword = document.getElementById("confirmPassword").value;
 
-    if(name === "" || email === "" || phone === "" || password === ""){
+    if(name === "" || phone === "" || password === ""){
         alert("Please fill all fields");
         return;
     }
@@ -91,9 +89,9 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     }
 
     try{
-        const result = await window.lifeTrackerApi.register({ name, email, phone, password });
+        const result = await window.lifeTrackerApi.register({ name, phone, password });
         localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
-        alert("Account Created Successfully in database!");
+        alert("Account Created");
         window.location.href = "login.html";
         return;
     }
@@ -104,7 +102,6 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     const userData = {
         userId: "LT-" + Math.floor(1000 + Math.random() * 9000),
         name: name,
-        email: email,
         phone: phone,
         password: password,
         xp: 0,
@@ -116,7 +113,7 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     };
 
     localStorage.setItem("lifeTrackerUser", JSON.stringify(userData));
-    alert("Account Created Locally. Start the SQL server to save in database.");
+    alert("Account Created");
     window.location.href = "login.html";
 });
 </script>
