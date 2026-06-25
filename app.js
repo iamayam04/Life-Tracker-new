@@ -757,6 +757,25 @@ if (reminderMinuteSelect) {
     }
 }
 
+function setCurrentTimeInPicker() {
+    const now = new Date();
+    let hours24 = now.getHours();
+    let minutes = now.getMinutes();
+
+    let ampm = hours24 >= 12 ? "PM" : "AM";
+    let hours12 = hours24 % 12;
+    hours12 = hours12 ? hours12 : 12;
+
+    const hrVal = String(hours12).padStart(2, "0");
+    const minVal = String(minutes).padStart(2, "0");
+
+    if (reminderHourSelect) reminderHourSelect.value = hrVal;
+    if (reminderMinuteSelect) reminderMinuteSelect.value = minVal;
+    if (reminderAmpmSelect) reminderAmpmSelect.value = ampm;
+}
+
+setCurrentTimeInPicker();
+
 function getLocalDateString(date = new Date()) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -960,9 +979,7 @@ function addReminder() {
     if (reminderTimeCheck) reminderTimeCheck.checked = true;
     if (reminderTimePickerGroup) reminderTimePickerGroup.style.display = "flex";
     
-    if (reminderHourSelect) reminderHourSelect.value = "01";
-    if (reminderMinuteSelect) reminderMinuteSelect.value = "00";
-    if (reminderAmpmSelect) reminderAmpmSelect.value = "AM";
+    setCurrentTimeInPicker();
 
     saveReminders();
     renderReminders();
