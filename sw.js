@@ -1,4 +1,4 @@
-const CACHE_NAME = "lifetracker-cache-v1";
+const CACHE_NAME = "lifetracker-cache-v2";
 const urlsToCache = [
   "/",
   "/login.html",
