@@ -7,7 +7,8 @@
         const response = await fetch(`${apiBase}${path}`, {
             method: options.method || "GET",
             headers: {
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
+                ...options.headers
             },
             body: options.body ? JSON.stringify(options.body) : undefined
         });

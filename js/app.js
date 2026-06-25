@@ -757,6 +757,25 @@ if (reminderMinuteSelect) {
     }
 }
 
+function setCurrentTimeInPicker() {
+    const now = new Date();
+    let hours24 = now.getHours();
+    let minutes = now.getMinutes();
+
+    let ampm = hours24 >= 12 ? "PM" : "AM";
+    let hours12 = hours24 % 12;
+    hours12 = hours12 ? hours12 : 12;
+
+    const hrVal = String(hours12).padStart(2, "0");
+    const minVal = String(minutes).padStart(2, "0");
+
+    if (reminderHourSelect) reminderHourSelect.value = hrVal;
+    if (reminderMinuteSelect) reminderMinuteSelect.value = minVal;
+    if (reminderAmpmSelect) reminderAmpmSelect.value = ampm;
+}
+
+setCurrentTimeInPicker();
+
 function getLocalDateString(date = new Date()) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -960,9 +979,7 @@ function addReminder() {
     if (reminderTimeCheck) reminderTimeCheck.checked = true;
     if (reminderTimePickerGroup) reminderTimePickerGroup.style.display = "flex";
     
-    if (reminderHourSelect) reminderHourSelect.value = "01";
-    if (reminderMinuteSelect) reminderMinuteSelect.value = "00";
-    if (reminderAmpmSelect) reminderAmpmSelect.value = "AM";
+    setCurrentTimeInPicker();
 
     saveReminders();
     renderReminders();
@@ -1177,10 +1194,14 @@ async function loadUserProfileFromDatabase() {
         }
     } catch (error) {
         console.warn("Failed to load user profile from database.", error);
+        if (error.status === 404) {
+            console.log("Stale user session detected. Logging out...");
+            localStorage.removeItem("currentUser");
+            window.location.href = "login.html";
+        }
     }
 }
 
-// Initial trigger load
 renderReminders();
 loadRemindersFromDatabase();
 loadUserProfileFromDatabase();
@@ -1192,13 +1213,37 @@ function setupCopyButton(btnId, textId) {
         const textElement = document.getElementById(textId);
         if (!textElement) return;
         const text = textElement.textContent;
-        navigator.clipboard.writeText(text).then(() => {
-            const oldText = btn.textContent;
-            btn.textContent = "✔ Copied";
-            setTimeout(() => { btn.textContent = oldText; }, 1500);
-        }).catch(err => {
-            console.error("Failed to copy:", err);
-        });
+
+        function fallbackCopy() {
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            textArea.style.position = "fixed";
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+            try {
+                document.execCommand("copy");
+                const oldText = btn.textContent;
+                btn.textContent = "✔ Copied";
+                setTimeout(() => { btn.textContent = oldText; }, 1500);
+            } catch (err) {
+                console.error("Fallback copy failed:", err);
+            }
+            document.body.removeChild(textArea);
+        }
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+                const oldText = btn.textContent;
+                btn.textContent = "✔ Copied";
+                setTimeout(() => { btn.textContent = oldText; }, 1500);
+            }).catch(err => {
+                console.warn("Clipboard API failed, trying fallback:", err);
+                fallbackCopy();
+            });
+        } else {
+            fallbackCopy();
+        }
     });
 }
 
