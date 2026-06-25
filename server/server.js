@@ -155,8 +155,10 @@ const dbHelpers = {
 
     async getHabits(userId) {
         if (isFirebaseConnected) {
-            const snapshot = await db.collection("habits").where("userId", "==", userId).orderBy("createdAt", "asc").get();
-            return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+            const snapshot = await db.collection("habits").where("userId", "==", userId).get();
+            const habits = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+            habits.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+            return habits;
         }
         return (localDb.habits[userId] || []);
     },
@@ -194,8 +196,10 @@ const dbHelpers = {
 
     async getReminders(userId) {
         if (isFirebaseConnected) {
-            const snapshot = await db.collection("reminders").where("userId", "==", userId).orderBy("createdAt", "asc").get();
-            return snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+            const snapshot = await db.collection("reminders").where("userId", "==", userId).get();
+            const reminders = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+            reminders.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+            return reminders;
         }
         return (localDb.reminders[userId] || []);
     },
