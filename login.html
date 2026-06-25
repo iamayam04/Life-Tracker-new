@@ -36,8 +36,8 @@
                 <p class="subtitle">Track Goals, Build Streaks, Earn Rewards</p>
 
                 <div id="loginCredentialsGroup">
-                    <input type="text" id="username" placeholder="Enter Username">
-                    <input type="password" id="password" placeholder="Enter Password">
+                    <input type="text" id="username" placeholder="Enter Username" autocomplete="off">
+                    <input type="password" id="password" placeholder="Enter Password" autocomplete="new-password">
                     <button id="loginBtn">Login</button>
                 </div>
 
@@ -145,30 +145,7 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
         console.warn("Database login unavailable, trying local login.", error);
     }
 
-    if (username === "ADMIN" && password === "ADMIN5455") {
-        loginUserId = "admin-id";
-        loginTempOtp = "2323";
-        document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
-        document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
-        document.getElementById("loginOtpText").textContent = loginTempOtp;
-        document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
 
-        const adminUser = {
-            userId: "admin-id",
-            name: "ADMIN",
-            phone: "9999999999",
-            password: "ADMIN5455",
-            theme: "royal-purple",
-            xp: 0,
-            coins: 0,
-            streak: 0,
-            rank: "Admin",
-            profilePhoto: "",
-            isAdmin: true
-        };
-        localStorage.setItem("lifeTrackerUser", JSON.stringify(adminUser));
-        return;
-    }
 
     const savedUser = getSavedUser();
 
