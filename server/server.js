@@ -122,6 +122,7 @@ const dbHelpers = {
         return localDb.users[userId] || null;
     },
 
+
     async getUserByName(name) {
         const normalized = String(name || "").trim().toLowerCase();
         if (isFirebaseConnected) {
@@ -257,7 +258,6 @@ function mapUser(record){
         theme: validThemes.has(record.theme) ? record.theme : "royal-purple",
         profilePhoto: record.profilePhoto || "",
         achievements: [],
-        isAdmin: Boolean(record.isAdmin),
         lastLoginAt: record.lastLoginAt || ""
     };
 }
@@ -421,7 +421,8 @@ app.post("/api/register", asyncHandler(async (req, res) => {
         coins: 0,
         streak: 0,
         rank: "Beginner",
-        profilePhoto: ""
+        profilePhoto: "",
+        createdAt: new Date().toISOString()
     };
 
     await dbHelpers.saveUser(userId, newUser);
@@ -433,40 +434,7 @@ app.post("/api/register", asyncHandler(async (req, res) => {
 app.post("/api/login", asyncHandler(async (req, res) => {
     const { username, password } = req.body;
 
-    if (username === "ADMIN" && password === "ADMIN5455") {
-        let record = await dbHelpers.getUserByName("ADMIN");
-        if (!record) {
-            const passwordData = hashPassword("ADMIN5455");
-            record = {
-                userId: "admin-id",
-                name: "ADMIN",
-                phone: "9999999999",
-                passwordHash: passwordData.hash,
-                passwordSalt: passwordData.salt,
-                theme: "royal-purple",
-                xp: 0,
-                coins: 0,
-                streak: 0,
-                rank: "Admin",
-                profilePhoto: "",
-                isAdmin: true
-            };
-            await dbHelpers.saveUser(record.userId, record);
-        }
 
-        const otp = "2323";
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-        record.resetOtp = otp;
-        record.resetOtpExpiresAt = expiresAt;
-        await dbHelpers.saveUser(record.userId, record);
-
-        res.json({ 
-            requiresOtp: true,
-            userId: record.userId,
-            devOtp: otp
-        });
-        return;
-    }
 
     const record = await dbHelpers.getUserByName(username);
 
@@ -658,16 +626,7 @@ app.get("/api/users/:userId", asyncHandler(async (req, res) => {
     res.json({ user: mapUser(record) });
 }));
 
-app.get("/api/admin/users", asyncHandler(async (req, res) => {
-    let allUsers = [];
-    if (isFirebaseConnected) {
-        const snapshot = await db.collection("users").get();
-        allUsers = snapshot.docs.map(doc => doc.data());
-    } else {
-        allUsers = Object.values(localDb.users);
-    }
-    res.json({ users: allUsers.map(mapUser) });
-}));
+
 
 app.patch("/api/users/:userId", asyncHandler(async (req, res) => {
     const user = await dbHelpers.getUserById(req.params.userId);
