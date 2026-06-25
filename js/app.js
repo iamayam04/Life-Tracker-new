@@ -66,7 +66,7 @@ const ageEditor = document.getElementById("ageEditor");
 const passwordEditor = document.getElementById("passwordEditor");
 
 const themeVideos = {
-    "royal-purple": "assets/image/purple .mp4",
+    "royal-purple": "assets/image/purple.mp4",
     "ocean-blue": "assets/image/blue ocean.mp4",
     "ruby-red": "assets/image/ruby red.mp4",
     "golden-yellow": "assets/image/yellow.mp4",
