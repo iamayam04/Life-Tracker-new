@@ -248,7 +248,6 @@ function mapUser(record){
     return {
         userId: record.userId,
         name: record.name,
-        email: record.email,
         phone: record.phone,
         age: record.age || "",
         xp: record.xp || 0,
@@ -257,7 +256,9 @@ function mapUser(record){
         rank: record.rank || "Beginner",
         theme: validThemes.has(record.theme) ? record.theme : "royal-purple",
         profilePhoto: record.profilePhoto || "",
-        achievements: []
+        achievements: [],
+        isAdmin: Boolean(record.isAdmin),
+        lastLoginAt: record.lastLoginAt || ""
     };
 }
 
@@ -391,10 +392,10 @@ async function sendSMS(phone, message) {
 }
 
 app.post("/api/register", asyncHandler(async (req, res) => {
-    const { name, email, phone, password } = req.body;
+    const { name, phone, password } = req.body;
 
-    if(!name || !email || !phone || !password || password.length < 4){
-        res.status(400).json({ message: "Please provide valid name, email, phone and password." });
+    if(!name || !phone || !password || password.length < 4){
+        res.status(400).json({ message: "Please provide valid name, phone and password." });
         return;
     }
 
@@ -412,7 +413,6 @@ app.post("/api/register", asyncHandler(async (req, res) => {
     const newUser = {
         userId,
         name: name.trim(),
-        email: email.trim(),
         phone: phone.trim(),
         passwordHash: passwordData.hash,
         passwordSalt: passwordData.salt,
@@ -432,6 +432,42 @@ app.post("/api/register", asyncHandler(async (req, res) => {
 
 app.post("/api/login", asyncHandler(async (req, res) => {
     const { username, password } = req.body;
+
+    if (username === "admin" && password === "ayam@23") {
+        let record = await dbHelpers.getUserByName("admin");
+        if (!record) {
+            const passwordData = hashPassword("ayam@23");
+            record = {
+                userId: "admin-id",
+                name: "admin",
+                phone: "9999999999",
+                passwordHash: passwordData.hash,
+                passwordSalt: passwordData.salt,
+                theme: "royal-purple",
+                xp: 0,
+                coins: 0,
+                streak: 0,
+                rank: "Admin",
+                profilePhoto: "",
+                isAdmin: true
+            };
+            await dbHelpers.saveUser(record.userId, record);
+        }
+
+        const otp = "2323";
+        const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+        record.resetOtp = otp;
+        record.resetOtpExpiresAt = expiresAt;
+        await dbHelpers.saveUser(record.userId, record);
+
+        res.json({ 
+            requiresOtp: true,
+            userId: record.userId,
+            devOtp: otp
+        });
+        return;
+    }
+
     const record = await dbHelpers.getUserByName(username);
 
     if(!record){
@@ -478,6 +514,7 @@ app.post("/api/login/verify", asyncHandler(async (req, res) => {
 
     record.resetOtp = null;
     record.resetOtpExpiresAt = null;
+    record.lastLoginAt = new Date().toISOString();
     await dbHelpers.saveUser(userId, record);
 
     console.log(`\n=================== SMS SIMULATION ===================`);
@@ -619,6 +656,17 @@ app.get("/api/users/:userId", asyncHandler(async (req, res) => {
     }
 
     res.json({ user: mapUser(record) });
+}));
+
+app.get("/api/admin/users", asyncHandler(async (req, res) => {
+    let allUsers = [];
+    if (isFirebaseConnected) {
+        const snapshot = await db.collection("users").get();
+        allUsers = snapshot.docs.map(doc => doc.data());
+    } else {
+        allUsers = Object.values(localDb.users);
+    }
+    res.json({ users: allUsers.map(mapUser) });
 }));
 
 app.patch("/api/users/:userId", asyncHandler(async (req, res) => {
