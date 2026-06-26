@@ -440,7 +440,10 @@ app.post("/api/login", asyncHandler(async (req, res) => {
 
 
 
-    const record = await dbHelpers.getUserByName(username);
+    let record = await dbHelpers.getUserByName(username);
+    if(!record){
+        record = await dbHelpers.getUserByPhone(username);
+    }
 
     if(!record){
         res.status(401).json({ message: "Invalid Username or Password" });
@@ -453,20 +456,16 @@ app.post("/api/login", asyncHandler(async (req, res) => {
         return;
     }
 
-    const otp = String(Math.floor(1000 + Math.random() * 9000));
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    record.resetOtp = otp;
-    record.resetOtpExpiresAt = expiresAt;
-
+    record.lastLoginAt = new Date().toISOString();
     await dbHelpers.saveUser(record.userId, record);
 
-    const smsMessage = `Your LifeTracker login OTP is: ${otp}. Do not share it with anyone.`;
-    await sendSMS(record.phone, smsMessage);
+    console.log(`\n=================== SMS SIMULATION ===================`);
+    console.log(`TO: ${record.phone}`);
+    console.log(`MESSAGE: Your account is logged in. User: ${record.name}`);
+    console.log(`=======================================================\n`);
 
     res.json({ 
-        requiresOtp: true,
-        userId: record.userId,
-        devOtp: otp
+        user: mapUser(record)
     });
 }));
 
