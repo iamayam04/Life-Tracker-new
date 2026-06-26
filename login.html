@@ -130,22 +130,14 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
 
     try{
         const result = await window.lifeTrackerApi.login(username, password);
-        if (result.requiresOtp) {
-            loginUserId = result.userId;
-            document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
-            document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
-            if (result.devOtp) {
-                document.getElementById("loginOtpText").textContent = result.devOtp;
-                document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
-            }
-            return;
-        }
+        localStorage.setItem("currentUser", JSON.stringify(result.user));
+        localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
+        window.location.href = "dashboard.html";
+        return;
     }
     catch(error){
         console.warn("Database login unavailable, trying local login.", error);
     }
-
-
 
     const savedUser = getSavedUser();
 
@@ -154,13 +146,11 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
         return;
     }
 
-    if(savedUser.name === username && savedUser.password === password){
-        loginUserId = savedUser.userId;
-        loginTempOtp = String(Math.floor(1000 + Math.random() * 9000));
-        document.getElementById("loginCredentialsGroup").classList.add("hidden-panel");
-        document.getElementById("loginOtpGroup").classList.remove("hidden-panel");
-        document.getElementById("loginOtpText").textContent = loginTempOtp;
-        document.getElementById("loginOtpDisplayContainer").classList.remove("hidden-panel");
+    if((savedUser.name === username || savedUser.phone === username) && savedUser.password === password){
+        savedUser.lastLoginAt = new Date().toISOString();
+        localStorage.setItem("currentUser", JSON.stringify(savedUser));
+        localStorage.setItem("lifeTrackerUser", JSON.stringify(savedUser));
+        window.location.href = "dashboard.html";
     }
     else{
         alert("Invalid Username or Password");
