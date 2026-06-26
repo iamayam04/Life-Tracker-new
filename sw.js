@@ -41,6 +41,18 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || event.request.url.includes("/api/")) {
     return;
   }
+  
+  // Bypass service worker for video/audio media files to allow native range requests
+  const url = new URL(event.request.url);
+  if (
+    url.pathname.endsWith(".mp4") || 
+    url.pathname.endsWith(".mp3") || 
+    url.pathname.endsWith(".wav") || 
+    url.pathname.endsWith(".ogg")
+  ) {
+    return;
+  }
+
   event.respondWith(
     fetch(event.request).catch(() => {
       return caches.match(event.request);
