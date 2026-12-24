@@ -110,8 +110,8 @@ async function generateWithFallback(ai, { contents, config }) {
     throw safeErr;
 }
 
-function buildSystemInstruction(user, memory, stats, goalsCount) {
-    const langPref = memory?.preferredLanguage || "auto";
+function buildSystemInstruction(user, memory, stats, goalsCount, langOverride) {
+    const langPref = langOverride || memory?.preferredLanguage || "auto";
     const goalsText = Array.isArray(memory?.personalGoals)
         ? memory.personalGoals.join(", ")
         : String(memory?.personalGoals || "");
@@ -122,6 +122,15 @@ function buildSystemInstruction(user, memory, stats, goalsCount) {
     const goalsBlock = memory?.memoryEnabled && goalsText ? `\n- Personal Goals: ${goalsText}` : "";
     const routineBlock = memory?.memoryEnabled && routineText ? `\n- Routine Preferences: ${routineText}` : "";
 
+    let languageDirective = "Automatically match the user's language (simple Hindi, English, or Hinglish).";
+    if (langPref === "en") {
+        languageDirective = "ALWAYS reply strictly in clear, simple English (even if the user types Hindi or Hinglish).";
+    } else if (langPref === "hi") {
+        languageDirective = "ALWAYS reply strictly in simple, natural Hindi using Devanagari script (e.g., 'हो गया! आपका टास्क जोड़ दिया है।').";
+    } else if (langPref === "hinglish") {
+        languageDirective = "ALWAYS reply strictly in friendly Hinglish (Hindi written in English letters, e.g., 'Done! Aapka task add kar diya hai.').";
+    }
+
     return `You are **TATHASTHU** ("You Speak. It Acts."), the warm, friendly, smiling-dog personal AI companion inside **LifeTracker**.
 
 ### User's Real Live Data (IST: ${getIstDateStr()}, ${getIstDayName()})
@@ -131,11 +140,11 @@ function buildSystemInstruction(user, memory, stats, goalsCount) {
 - Habits: ${stats.totalHabits} total (${stats.todayCompletedHabits} done today)
 - Tasks: ${stats.pendingTasks} pending, ${stats.completedTasks} completed
 - Active Long-Term Goals: ${goalsCount}
-- Preferred Language: ${langPref}${goalsBlock}${routineBlock}
+- Selected Language Mode: ${langPref}${goalsBlock}${routineBlock}
 
 ### Personality & Simple Language Rules
 - Talk like a helpful, cheerful friend — natural, simple, warm, and crisp.
-- Automatically match the user's language (**simple Hindi, English, or Hinglish**) unless Preferred Language is explicitly set (${langPref}).
+- **Language Rule:** ${languageDirective}
 - Understand casual tone, incomplete sentences, and spelling mistakes effortlessly (e.g., "kal subha gym remind kr dena", "readng hbit add kro").
 - Keep everyday replies **short and clear (1–3 sentences)** — never use technical jargon, raw JSON, or long lectures unless the user asks for a schedule, analysis, or review.
 - Ask a short clarifying question ONLY when genuinely needed (Example: User: "Meri reading ki habit add kar do." -> TATHASTHU: "Roz reading karni hai ya kisi particular din?").
@@ -157,7 +166,7 @@ function buildSystemInstruction(user, memory, stats, goalsCount) {
 5. **Privacy:** Never ask for or reveal passwords, tokens, or API keys.`;
 }
 
-async function runTathasthuChat({ user, message, dbHelpers, inputMode = "text" }) {
+async function runTathasthuChat({ user, message, dbHelpers, inputMode = "text", preferredLanguage }) {
     const ai = getGeminiClient();
     if (!ai) {
         const err = new Error(FRIENDLY_ERROR_MSG);
@@ -176,7 +185,13 @@ async function runTathasthuChat({ user, message, dbHelpers, inputMode = "text" }
     ]);
 
     const stats = computeUserStats(habits, tasks, user);
-    const systemInstruction = buildSystemInstruction(user, memory, stats, goals.filter((g) => g.status !== "completed").length);
+    const systemInstruction = buildSystemInstruction(
+        user,
+        memory,
+        stats,
+        goals.filter((g) => g.status !== "completed").length,
+        preferredLanguage
+    );
 
     const historyTurns = memory.memoryEnabled && Array.isArray(memory.conversationHistory)
         ? memory.conversationHistory.slice(-14)

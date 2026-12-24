@@ -56,6 +56,7 @@
         aiState: "idle",
         muted: Boolean(prefs.muted),
         autoSpeak: prefs.autoSpeak !== false,
+        replyAfterAction: prefs.replyAfterAction !== false,
         wakeWordEnabled: Boolean(prefs.wakeWordEnabled),
         continuousMode: Boolean(prefs.continuousMode),
         notificationsEnabled: prefs.notificationsEnabled !== false,
@@ -90,6 +91,7 @@
         localStorage.setItem(PREF_KEY, JSON.stringify({
             muted: state.muted,
             autoSpeak: state.autoSpeak,
+            replyAfterAction: state.replyAfterAction,
             wakeWordEnabled: state.wakeWordEnabled,
             continuousMode: state.continuousMode,
             notificationsEnabled: state.notificationsEnabled,
@@ -289,6 +291,17 @@
                 </div>
             </header>
 
+            <!-- Quick Language & Action Reply Bar -->
+            <div class="tathasthu-quick-prefs">
+                <select id="tathQuickLangSelect" class="tathasthu-mini-select" aria-label="TATHASTHU language" title="Choose TATHASTHU language">
+                    <option value="auto">🌐 Auto</option>
+                    <option value="en">🇬🇧 English</option>
+                    <option value="hi">🇮🇳 हिंदी</option>
+                    <option value="hinglish">🇮🇳 Hinglish</option>
+                </select>
+                <button type="button" id="tathReplyAfterActionBtn" class="tathasthu-mini-toggle on" title="Toggle reply after completing tasks/actions">💬 Reply: ON</button>
+            </div>
+
             <!-- Continuous Hands-Free Conversation Active Banner -->
             <div id="tathConvBanner" class="tathasthu-conv-banner">
                 <span>🎙️ Hands-Free Conversation Active</span>
@@ -397,6 +410,16 @@
                         <!-- High-Clarity TTS Speech Output -->
                         <div class="tathasthu-setting-card">
                             <h5>🔊 Voice Clarity & Speech Output</h5>
+                            <div class="tathasthu-toggle-row">
+                                <div>
+                                    <strong>Reply After Action</strong>
+                                    <small>Turn off for silent mode after completing tasks, habits, or reminders</small>
+                                </div>
+                                <label class="tathasthu-switch">
+                                    <input type="checkbox" id="tathReplyAfterActionToggle" checked>
+                                    <span class="tathasthu-slider"></span>
+                                </label>
+                            </div>
                             <div class="tathasthu-toggle-row">
                                 <div>
                                     <strong>Spoken Replies</strong>
@@ -508,6 +531,9 @@
         thinkingDots: document.getElementById("tathThinkingDots"),
         settingsBtn: document.getElementById("tathSettingsBtn"),
         closeBtn: document.getElementById("tathCloseBtn"),
+        quickLangSelect: document.getElementById("tathQuickLangSelect"),
+        replyAfterActionBtn: document.getElementById("tathReplyAfterActionBtn"),
+        replyAfterActionToggle: document.getElementById("tathReplyAfterActionToggle"),
         convBanner: document.getElementById("tathConvBanner"),
         stopConvBtn: document.getElementById("tathStopConvBtn"),
         authBar: document.getElementById("tathAuthBar"),
@@ -1346,7 +1372,8 @@
             const response = await window.lifeTrackerApi.tathasthuChat({
                 message,
                 currentPage: window.location.pathname,
-                inputMode: fromVoice ? "voice" : "text"
+                inputMode: fromVoice ? "voice" : "text",
+                preferredLanguage: state.language
             });
 
             removeTyping();
@@ -1360,6 +1387,40 @@
             }
 
             const replyText = response.reply || "Done!";
+            const hasPendingConfirm = Array.isArray(response.pendingConfirmations) && response.pendingConfirmations.length > 0;
+            const actionTools = (response.executedTools || []).filter((t) =>
+                t.ok && !t.requiresConfirmation && [
+                    "createTask", "updateTask", "completeTask", "deleteTask", "clearAllCompletedTasks",
+                    "createHabit", "updateHabit", "completeHabit", "deleteHabit",
+                    "createReminder", "deleteReminder",
+                    "createGoal", "updateGoalProgress", "deleteGoal",
+                    "changeTheme", "navigateToPage", "updateAssistantMemory"
+                ].includes(t.name)
+            );
+            const silentActionDone = !state.replyAfterAction && actionTools.length > 0 && !hasPendingConfirm;
+
+            if (silentActionDone) {
+                // Silent Action Mode: action executed cleanly — show compact status pill only, no chat/voice reply!
+                hideWelcome();
+                const pill = document.createElement("div");
+                pill.className = "tathasthu-silent-pill";
+                pill.textContent = `✓ Done (${actionTools.map((t) => t.name).join(", ")})`;
+                els.messages.appendChild(pill);
+                els.messages.scrollTop = els.messages.scrollHeight;
+
+                setMascotState("success", 2000);
+                restoreMusic("listening");
+                restoreMusic("thinking");
+                if (state.continuousMode && fromVoice && state.isOpen) {
+                    setTimeout(() => {
+                        if (state.continuousMode && state.isOpen && !state.isSpeaking && !state.isProcessing) {
+                            startListening();
+                        }
+                    }, 550);
+                }
+                return;
+            }
+
             state.lastAssistantReply = replyText;
 
             const hasSuccessTools = hasTools && response.executedTools.some((t) => t.ok && !t.requiresConfirmation);
@@ -1421,6 +1482,53 @@
     });
 
     // ==================== SETTINGS & VOICE CONTROLS ====================
+
+    function syncReplyAfterActionUI() {
+        els.replyAfterActionToggle.checked = state.replyAfterAction;
+        els.replyAfterActionBtn.textContent = state.replyAfterAction ? "💬 Reply: ON" : "🤫 Reply: OFF";
+        els.replyAfterActionBtn.classList.toggle("on", state.replyAfterAction);
+        els.replyAfterActionBtn.classList.toggle("off", !state.replyAfterAction);
+    }
+
+    function syncLanguageUI(langVal, saveToBackend = false) {
+        const valid = ["auto", "en", "hi", "hinglish"].includes(langVal) ? langVal : "auto";
+        state.language = valid;
+        els.quickLangSelect.value = valid;
+        els.langSelect.value = valid;
+        savePrefs();
+        if (saveToBackend && window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            window.lifeTrackerApi.tathasthuUpdateMemory({ preferredLanguage: valid }).catch(() => {});
+        }
+    }
+
+    syncReplyAfterActionUI();
+    syncLanguageUI(state.language, false);
+
+    els.replyAfterActionBtn.addEventListener("click", () => {
+        state.replyAfterAction = !state.replyAfterAction;
+        syncReplyAfterActionUI();
+        savePrefs();
+        if (window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            window.lifeTrackerApi.tathasthuUpdateMemory({ assistantSettings: { replyAfterAction: state.replyAfterAction } }).catch(() => {});
+        }
+    });
+
+    els.replyAfterActionToggle.addEventListener("change", () => {
+        state.replyAfterAction = els.replyAfterActionToggle.checked;
+        syncReplyAfterActionUI();
+        savePrefs();
+        if (window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            window.lifeTrackerApi.tathasthuUpdateMemory({ assistantSettings: { replyAfterAction: state.replyAfterAction } }).catch(() => {});
+        }
+    });
+
+    els.quickLangSelect.addEventListener("change", () => {
+        syncLanguageUI(els.quickLangSelect.value, true);
+    });
+
+    els.langSelect.addEventListener("change", () => {
+        syncLanguageUI(els.langSelect.value, true);
+    });
 
     els.durationSelect.value = String(state.listenDurationSec);
     els.continuousToggle.checked = state.continuousMode;
@@ -1523,8 +1631,11 @@
             const data = await window.lifeTrackerApi.tathasthuGetMemory();
             const m = data.memory;
             els.memoryToggle.checked = m.memoryEnabled !== false;
-            els.langSelect.value = m.preferredLanguage || "auto";
-            state.language = els.langSelect.value;
+            syncLanguageUI(m.preferredLanguage || state.language || "auto", false);
+            if (m.assistantSettings && m.assistantSettings.replyAfterAction !== undefined) {
+                state.replyAfterAction = Boolean(m.assistantSettings.replyAfterAction);
+                syncReplyAfterActionUI();
+            }
             els.goalsInput.value = Array.isArray(m.personalGoals) ? m.personalGoals.join("\n") : (m.personalGoals || "");
             const rp = m.routinePreferences;
             els.routineInput.value = (rp && typeof rp === "object")
@@ -1546,6 +1657,7 @@
                 assistantSettings: {
                     voiceEnabled: !state.muted,
                     autoSpeak: state.autoSpeak,
+                    replyAfterAction: state.replyAfterAction,
                     wakeWordEnabled: state.wakeWordEnabled,
                     notificationsEnabled: state.notificationsEnabled
                 }

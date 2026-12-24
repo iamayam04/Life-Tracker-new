@@ -770,6 +770,72 @@ body.light-theme .tathasthu-action-tag,
     text-align: right;
 }
 
+/* Compact Quick Pref Strip (Language + Action Reply toggle inside TATHASTHU) */
+.tathasthu-quick-prefs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 12px;
+    background: var(--tath-surface);
+    border-bottom: 1px solid var(--tath-border);
+    flex-shrink: 0;
+}
+
+.tathasthu-mini-select {
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-bg);
+    color: var(--tath-text);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    outline: none;
+}
+
+.tathasthu-mini-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-bg);
+    color: var(--tath-text);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.tathasthu-mini-toggle.on {
+    border-color: rgba(34, 197, 94, 0.45);
+    background: rgba(34, 197, 94, 0.12);
+}
+
+.tathasthu-mini-toggle.off {
+    border-color: rgba(148, 163, 184, 0.35);
+    color: var(--tath-muted);
+}
+
+.tathasthu-silent-pill {
+    align-self: center;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #4ade80;
+    background: rgba(34, 197, 94, 0.12);
+    border: 1px solid rgba(34, 197, 94, 0.3);
+    padding: 4px 10px;
+    border-radius: 999px;
+    animation: tathFadeUp 0.2s ease both;
+}
+
+body.light-theme .tathasthu-silent-pill,
+.tathasthu-root[data-theme="light"] .tathasthu-silent-pill {
+    color: #15803d;
+}
+
 /* Simple Composer */
 .tathasthu-composer {
     display: flex;

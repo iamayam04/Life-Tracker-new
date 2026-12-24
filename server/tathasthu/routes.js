@@ -48,6 +48,8 @@ function createTathasthuRouter(dbHelpers) {
         try {
             const rawMessage = String(req.body?.message || "").trim();
             const inputMode = req.body?.inputMode === "voice" ? "voice" : "text";
+            const validLangs = new Set(["auto", "en", "hi", "hinglish"]);
+            const preferredLanguage = validLangs.has(req.body?.preferredLanguage) ? req.body.preferredLanguage : undefined;
 
             if (!rawMessage) {
                 res.status(400).json({ ok: false, message: "Kuch likhiye ya boliye." });
@@ -62,7 +64,8 @@ function createTathasthuRouter(dbHelpers) {
                 user: req.authenticatedUser,
                 message: rawMessage,
                 dbHelpers,
-                inputMode
+                inputMode,
+                preferredLanguage
             });
 
             res.json({
@@ -179,7 +182,8 @@ function createTathasthuRouter(dbHelpers) {
                         autoSpeak: body.assistantSettings.autoSpeak !== undefined ? Boolean(body.assistantSettings.autoSpeak) : current.assistantSettings?.autoSpeak,
                         wakeWordEnabled: body.assistantSettings.wakeWordEnabled !== undefined ? Boolean(body.assistantSettings.wakeWordEnabled) : current.assistantSettings?.wakeWordEnabled,
                         morningBriefingEnabled: body.assistantSettings.morningBriefingEnabled !== undefined ? Boolean(body.assistantSettings.morningBriefingEnabled) : current.assistantSettings?.morningBriefingEnabled,
-                        notificationsEnabled: body.assistantSettings.notificationsEnabled !== undefined ? Boolean(body.assistantSettings.notificationsEnabled) : current.assistantSettings?.notificationsEnabled
+                        notificationsEnabled: body.assistantSettings.notificationsEnabled !== undefined ? Boolean(body.assistantSettings.notificationsEnabled) : current.assistantSettings?.notificationsEnabled,
+                        replyAfterAction: body.assistantSettings.replyAfterAction !== undefined ? Boolean(body.assistantSettings.replyAfterAction) : current.assistantSettings?.replyAfterAction
                     } : {})
                 }
             };
