@@ -130,6 +130,9 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
 
     try{
         const result = await window.lifeTrackerApi.login(username, password);
+        if (result.authToken) {
+            window.lifeTrackerApi.setAuthToken(result.authToken);
+        }
         localStorage.setItem("currentUser", JSON.stringify(result.user));
         localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
         window.location.href = "dashboard.html";
@@ -137,6 +140,10 @@ document.getElementById("loginBtn").addEventListener("click", async () => {
     }
     catch(error){
         console.warn("Database login unavailable, trying local login.", error);
+        if (error.status === 401 || error.status === 400) {
+            alert(error.message || "Invalid Username or Password");
+            return;
+        }
     }
 
     const savedUser = getSavedUser();
@@ -179,6 +186,9 @@ document.getElementById("verifyLoginOtpBtn").addEventListener("click", async () 
 
     try {
         const result = await window.lifeTrackerApi.verifyLoginOtp(loginUserId, otp);
+        if (result.authToken) {
+            window.lifeTrackerApi.setAuthToken(result.authToken);
+        }
         localStorage.setItem("currentUser", JSON.stringify(result.user));
         localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
         if (result.alertMsg) {

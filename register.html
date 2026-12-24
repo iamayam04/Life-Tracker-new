@@ -90,6 +90,9 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
 
     try{
         const result = await window.lifeTrackerApi.register({ name, phone, password });
+        if (result.authToken) {
+            window.lifeTrackerApi.setAuthToken(result.authToken);
+        }
         localStorage.setItem("lifeTrackerUser", JSON.stringify(result.user));
         alert("Account Created");
         window.location.href = "login.html";
@@ -97,6 +100,10 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     }
     catch(error){
         console.warn("Database register unavailable, saving locally.", error);
+        if (error.status === 409 || error.status === 400) {
+            alert(error.message || "Account already exists. Please login.");
+            return;
+        }
     }
 
     const userData = {

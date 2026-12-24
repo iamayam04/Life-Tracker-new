@@ -4,5 +4,13 @@ server/.env
 server/firebase-service-account.json
 server/firebase-service-account.json.json
 server/data/
+server/ssms_export.json
+server/ppt_screenshots/
+server/generate-ppt.js
+server/capture-extra.js
+server/check-users.js
+server/migrate-ssms-to-cloudant.js
+*.pptx
+*.pdf
 .DS_Store
 *.log

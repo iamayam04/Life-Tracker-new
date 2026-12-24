@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker — Achievements</title>
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/tashastu.css">
+    <meta name="theme-color" content="#6200ea">
+</head>
+<body>
+    <video autoplay muted loop playsinline webkit-playsinline preload="auto" id="dashboardVideo">
+        <source id="dashboardVideoSource" src="../assets/image/purple.mp4" type="video/mp4">
+    </video>
+    <div class="dashboard-video-overlay"></div>
+
+    <div class="dashboard-container">
+        <div class="top-banner">
+            <img src="../assets/image/alogo.jpg" alt="Logo">
+            <h2>Achievements & Rewards</h2>
+            <nav class="top-banner-nav" aria-label="LifeTracker pages">
+                <a href="../dashboard.html" class="banner-nav-link">Dashboard</a>
+                <a href="achievements.html" class="banner-nav-link active">Achievements</a>
+                <a href="profile.html" class="banner-nav-link">Profile</a>
+                <a href="setting.html" class="banner-nav-link">Settings</a>
+            </nav>
+        </div>
+
+        <div class="subpage-grid">
+            <div class="subpage-card">
+                <h3>Current Rank</h3>
+                <p id="achRank" style="font-size:28px;font-weight:800;color:#38bdf8;">Beginner</p>
+                <p style="margin-top:8px;opacity:0.8;">Keep completing habits and tasks to rank up!</p>
+            </div>
+            <div class="subpage-card">
+                <h3>Total XP</h3>
+                <p id="achXp" style="font-size:28px;font-weight:800;">0 XP</p>
+            </div>
+            <div class="subpage-card">
+                <h3>Total Coins</h3>
+                <p id="achCoins" style="font-size:28px;font-weight:800;color:#fbbf24;">0 Coins</p>
+            </div>
+            <div class="subpage-card">
+                <h3>Current Streak</h3>
+                <p id="achStreak" style="font-size:28px;font-weight:800;color:#4ade80;">0 Days</p>
+            </div>
+        </div>
+
+        <div class="subpage-card" style="margin-top:24px;">
+            <h3>Unlocked Milestones</h3>
+            <div id="badgesGrid" class="subpage-grid"></div>
+        </div>
+    </div>
+
+    <script src="../js/api.js"></script>
+    <script>
+        (async function () {
+            const user = JSON.parse(localStorage.getItem("currentUser"));
+            if (!user) {
+                window.location.href = "../login.html";
+                return;
+            }
+            document.body.classList.add(`theme-${user.theme || "royal-purple"}`);
+
+            const xp = Number(user.xp) || 0;
+            const coins = Number(user.coins) || 0;
+            const streak = Number(user.streak) || 0;
+            const rank = xp >= 250 ? "Master Tracker" : xp >= 100 ? "Pro Tracker" : xp >= 30 ? "Consistent Builder" : "Beginner";
+
+            document.getElementById("achRank").textContent = rank;
+            document.getElementById("achXp").textContent = `${xp} XP`;
+            document.getElementById("achCoins").textContent = `${coins} Coins`;
+            document.getElementById("achStreak").textContent = `${streak} Days`;
+
+            let taskCount = 0;
+            try {
+                if (window.lifeTrackerApi.getAuthToken()) {
+                    const t = await window.lifeTrackerApi.getTasks(user.userId);
+                    taskCount = (t.tasks || []).filter((x) => x.status === "completed").length;
+                }
+            } catch {}
+
+            const milestones = [
+                { icon: "🚀", title: "First Steps", desc: "Earned your first 10 XP", unlocked: xp >= 10 },
+                { icon: "🔥", title: "3-Day Streak", desc: "Maintained habits for 3 days", unlocked: streak >= 3 },
+                { icon: "⚡", title: "Century XP", desc: "Reached 100+ total XP", unlocked: xp >= 100 },
+                { icon: "💰", title: "Coin Collector", desc: "Collected 100+ LifeTracker Coins", unlocked: coins >= 100 },
+                { icon: "✅", title: "Task Finisher", desc: "Completed at least 1 task", unlocked: taskCount >= 1 },
+                { icon: "👑", title: "Weekly Champion", desc: "Achieved a 7-day habit streak", unlocked: streak >= 7 }
+            ];
+
+            document.getElementById("badgesGrid").innerHTML = milestones.map((m) => `
+                <div class="subpage-card" style="opacity:${m.unlocked ? 1 : 0.45};border-color:${m.unlocked ? "#22c55e" : "rgba(255,255,255,0.12)"};">
+                    <div style="font-size:28px;margin-bottom:8px;">${m.icon}</div>
+                    <h3>${m.title}</h3>
+                    <p style="font-size:13px;opacity:0.85;">${m.desc}</p>
+                    <p style="margin-top:8px;font-size:12px;font-weight:700;color:${m.unlocked ? "#4ade80" : "#94a3b8"};">${m.unlocked ? "✓ Unlocked" : "Locked"}</p>
+                </div>
+            `).join("");
+        })();
+    </script>
+    <script src="../js/tashastu.js"></script>
+</body>
+</html>

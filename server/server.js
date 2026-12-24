@@ -3,9 +3,9 @@ const crypto = require("crypto");
 const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
-const admin = require("firebase-admin");
-const { getFirestore } = require("firebase-admin/firestore");
-require("dotenv").config();
+require("dotenv").config({ path: path.join(__dirname, ".env") });
+const { signSessionToken, createAuthMiddleware } = require("./tashastu/auth");
+const { createTashastuRouter } = require("./tashastu/routes");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -18,14 +18,30 @@ app.use(express.json({ limit: "15mb" }));
 app.use("/server", (req, res) => res.status(404).end());
 app.use(express.static(publicRoot));
 
-let db;
-let isFirebaseConnected = false;
-let localDb = { users: {}, habits: {}, reminders: {} };
+// =========================================================
+// IBM Cloudant Database Configuration (Exact SSMS Table Layout)
+// =========================================================
+const CLOUDANT_URL = (process.env.CLOUDANT_URL || "").trim().replace(/\/+$/, "");
+const CLOUDANT_APIKEY = (process.env.CLOUDANT_APIKEY || "").trim();
+const CLOUDANT_USERNAME = (process.env.CLOUDANT_USERNAME || "").trim();
+const CLOUDANT_PASSWORD = (process.env.CLOUDANT_PASSWORD || "").trim();
+
+const DB_USERS = "lifetracker_users";
+const DB_HABITS = "lifetracker_habits";
+const DB_REMINDERS = "lifetracker_reminders";
+const DB_TASKS = "lifetracker_tasks";
+const DB_AI_MEMORY = "lifetracker_ai_memory";
+
+let isCloudantConnected = false;
+let iamTokenCache = { token: null, expiresAt: 0 };
+let localDb = { users: {}, habits: {}, reminders: {}, tasks: {}, aiMemory: {} };
 
 const dataFolder = path.join(__dirname, "data");
 const usersFile = path.join(dataFolder, "users.json");
 const habitsFile = path.join(dataFolder, "habits.json");
 const remindersFile = path.join(dataFolder, "reminders.json");
+const tasksFile = path.join(dataFolder, "tasks.json");
+const aiMemoryFile = path.join(dataFolder, "ai_memory.json");
 
 function ensureDirectoryExistence(filePath) {
     const dirname = path.dirname(filePath);
@@ -41,6 +57,8 @@ function loadLocalData() {
         if (fs.existsSync(usersFile)) localDb.users = JSON.parse(fs.readFileSync(usersFile, "utf8") || "{}");
         if (fs.existsSync(habitsFile)) localDb.habits = JSON.parse(fs.readFileSync(habitsFile, "utf8") || "{}");
         if (fs.existsSync(remindersFile)) localDb.reminders = JSON.parse(fs.readFileSync(remindersFile, "utf8") || "{}");
+        if (fs.existsSync(tasksFile)) localDb.tasks = JSON.parse(fs.readFileSync(tasksFile, "utf8") || "{}");
+        if (fs.existsSync(aiMemoryFile)) localDb.aiMemory = JSON.parse(fs.readFileSync(aiMemoryFile, "utf8") || "{}");
     } catch (e) {
         console.error("Failed to load local fallback data:", e.message);
     }
@@ -57,95 +75,288 @@ function saveLocalData(type) {
         } else if (type === "reminders") {
             ensureDirectoryExistence(remindersFile);
             fs.writeFileSync(remindersFile, JSON.stringify(localDb.reminders, null, 4), "utf8");
+        } else if (type === "tasks") {
+            ensureDirectoryExistence(tasksFile);
+            fs.writeFileSync(tasksFile, JSON.stringify(localDb.tasks, null, 4), "utf8");
+        } else if (type === "aiMemory") {
+            ensureDirectoryExistence(aiMemoryFile);
+            fs.writeFileSync(aiMemoryFile, JSON.stringify(localDb.aiMemory, null, 4), "utf8");
         }
     } catch (e) {
         console.error("Failed to save local fallback data:", e.message);
     }
 }
 
+async function getCloudantAuthHeader() {
+    if (CLOUDANT_USERNAME && CLOUDANT_PASSWORD) {
+        const b64 = Buffer.from(`${CLOUDANT_USERNAME}:${CLOUDANT_PASSWORD}`).toString("base64");
+        return `Basic ${b64}`;
+    }
+
+    if (CLOUDANT_APIKEY) {
+        const now = Date.now();
+        if (iamTokenCache.token && iamTokenCache.expiresAt > now + 60000) {
+            return `Bearer ${iamTokenCache.token}`;
+        }
+
+        const params = new URLSearchParams();
+        params.append("grant_type", "urn:ibm:params:oauth:grant-type:apikey");
+        params.append("apikey", CLOUDANT_APIKEY);
+
+        const res = await fetch("https://iam.cloud.ibm.com/identity/token", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json"
+            },
+            body: params.toString()
+        });
+
+        if (!res.ok) {
+            const errText = await res.text();
+            throw new Error(`IBM IAM Token Error (${res.status}): ${errText}`);
+        }
+
+        const data = await res.json();
+        iamTokenCache.token = data.access_token;
+        iamTokenCache.expiresAt = now + (Number(data.expires_in || 3600) * 1000);
+        return `Bearer ${iamTokenCache.token}`;
+    }
+
+    return null;
+}
+
+async function cloudantRequest(endpoint, options = {}) {
+    const authHeader = await getCloudantAuthHeader();
+    const headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        ...(options.headers || {})
+    };
+    if (authHeader) {
+        headers["Authorization"] = authHeader;
+    }
+
+    const url = `${CLOUDANT_URL}${endpoint.startsWith("/") ? endpoint : "/" + endpoint}`;
+    const response = await fetch(url, {
+        method: options.method || "GET",
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    });
+
+    const text = await response.text();
+    let data = {};
+    try {
+        data = text ? JSON.parse(text) : {};
+    } catch {
+        data = { raw: text };
+    }
+
+    return { ok: response.ok, status: response.status, data };
+}
+
+async function ensureCloudantDatabases() {
+    for (const dbName of [DB_USERS, DB_HABITS, DB_REMINDERS, DB_TASKS, DB_AI_MEMORY]) {
+        const check = await cloudantRequest(`/${dbName}`, { method: "GET" });
+        if (check.status === 404) {
+            const create = await cloudantRequest(`/${dbName}`, { method: "PUT" });
+            if (!create.ok && create.status !== 412) {
+                throw new Error(`Failed to create Cloudant database ${dbName}: ${JSON.stringify(create.data)}`);
+            }
+            console.log(`Created IBM Cloudant database/table: ${dbName}`);
+        } else if (!check.ok) {
+            throw new Error(`Could not access Cloudant database ${dbName} (${check.status}): ${JSON.stringify(check.data)}`);
+        }
+    }
+}
+
 async function initializeDatabase() {
     loadLocalData();
-    
-    const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    if (serviceAccountJson) {
+
+    if (CLOUDANT_URL && (CLOUDANT_APIKEY || (CLOUDANT_USERNAME && CLOUDANT_PASSWORD) || CLOUDANT_URL.includes("@"))) {
         try {
-            const serviceAccount = JSON.parse(serviceAccountJson);
-            admin.initializeApp({
-                credential: admin.cert(serviceAccount)
-            });
-            db = getFirestore();
-            isFirebaseConnected = true;
+            await ensureCloudantDatabases();
+            isCloudantConnected = true;
             console.log("\n========================================================");
-            console.log("Firebase Cloud Firestore initialized successfully via env JSON string!");
+            console.log("IBM Cloudant Database connected successfully!");
+            console.log(`Active Databases: ${DB_USERS}, ${DB_HABITS}, ${DB_REMINDERS}, ${DB_TASKS}, ${DB_AI_MEMORY}`);
             console.log("========================================================\n");
             return;
         } catch (err) {
-            console.error("Error initializing Firebase with JSON env string:", err.message);
+            console.error("Error connecting to IBM Cloudant Database:", err.message);
         }
     }
 
-    const serviceAccountPath = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
-    if (serviceAccountPath) {
-        const fullPath = path.resolve(__dirname, serviceAccountPath);
-        if (fs.existsSync(fullPath)) {
-            try {
-                const serviceAccount = require(fullPath);
-                admin.initializeApp({
-                    credential: admin.cert(serviceAccount)
-                });
-                db = getFirestore();
-                isFirebaseConnected = true;
-                console.log("\n========================================================");
-                console.log("Firebase Cloud Firestore initialized successfully!");
-                console.log("========================================================\n");
-                return;
-            } catch (err) {
-                console.error("Error initializing Firebase with service account:", err.message);
-            }
-        } else {
-            console.warn(`WARNING: Firebase Service Account file not found at: ${fullPath}`);
-        }
-    }
     console.warn("\n========================================================");
-    console.warn("WARNING: Firebase is NOT connected.");
-    console.warn(`Please place your service account credentials key file at: ${serviceAccountPath || "firebase-service-account.json"}`);
+    console.warn("WARNING: IBM Cloudant is NOT connected yet.");
+    console.warn("Please paste your CLOUDANT_URL and CLOUDANT_APIKEY in server/.env");
     console.warn("Falling back to local file-based database persistence.");
     console.warn("========================================================\n");
 }
 
+// Convert a Cloudant SSMS-formatted User row into internal user object
+function fromSsmsUserDoc(doc) {
+    if (!doc) return null;
+    return {
+        userId: doc.UserId || doc.userId || doc._id,
+        name: doc.Name ?? doc.name ?? "",
+        email: doc.Email ?? doc.email ?? "",
+        phone: doc.Phone ?? doc.phone ?? "",
+        passwordHash: doc.PasswordHash ?? doc.passwordHash ?? "",
+        passwordSalt: doc.PasswordSalt ?? doc.passwordSalt ?? "",
+        age: doc.Age ?? doc.age ?? null,
+        xp: Number(doc.XP ?? doc.xp ?? 0),
+        coins: Number(doc.Coins ?? doc.coins ?? 0),
+        streak: Number(doc.Streak ?? doc.streak ?? 0),
+        rank: doc.Rank || doc.rank || "Beginner",
+        theme: doc.Theme || doc.theme || "royal-purple",
+        profilePhoto: doc.ProfilePhoto ?? doc.profilePhoto ?? "",
+        resetOtp: doc.ResetOtp ?? doc.resetOtp ?? null,
+        resetOtpExpiresAt: doc.ResetOtpExpiresAt ?? doc.resetOtpExpiresAt ?? null,
+        lastLoginAt: doc.LastLoginAt ?? doc.lastLoginAt ?? "",
+        createdAt: doc.CreatedAt || doc.createdAt || new Date().toISOString(),
+        updatedAt: doc.UpdatedAt || doc.updatedAt || new Date().toISOString()
+    };
+}
+
+// Convert internal user object into exact SSMS dbo.Users table columns
+function toSsmsUserDoc(u) {
+    const nowIso = new Date().toISOString();
+    let photo = u.profilePhoto ?? u.ProfilePhoto ?? "";
+    if (photo.length > 500000) photo = "";
+    return {
+        UserId: u.userId || u.UserId,
+        Name: u.name ?? u.Name ?? "",
+        Email: u.email ?? u.Email ?? "",
+        Phone: u.phone ?? u.Phone ?? "",
+        PasswordHash: u.passwordHash ?? u.PasswordHash ?? "",
+        PasswordSalt: u.passwordSalt ?? u.PasswordSalt ?? "",
+        Age: u.age === "" || u.age === undefined ? null : u.age,
+        XP: Number(u.xp ?? u.XP ?? 0),
+        Coins: Number(u.coins ?? u.Coins ?? 0),
+        Streak: Number(u.streak ?? u.Streak ?? 0),
+        Rank: u.rank || u.Rank || "Beginner",
+        Theme: u.theme || u.Theme || "royal-purple",
+        ProfilePhoto: photo,
+        ResetOtp: u.resetOtp ?? u.ResetOtp ?? null,
+        ResetOtpExpiresAt: u.resetOtpExpiresAt ?? u.ResetOtpExpiresAt ?? null,
+        CreatedAt: u.createdAt || u.CreatedAt || nowIso,
+        UpdatedAt: nowIso
+    };
+}
+
+function fromSsmsHabitDoc(doc) {
+    if (!doc) return null;
+    return {
+        id: String(doc.HabitId || doc.id || doc._id),
+        userId: doc.UserId || doc.userId || "",
+        userName: doc.UserName || doc.userName || "",
+        name: doc.Name || doc.name || "",
+        days: {
+            Mon: Boolean(doc.days ? doc.days.Mon : doc.Mon),
+            Tue: Boolean(doc.days ? doc.days.Tue : doc.Tue),
+            Wed: Boolean(doc.days ? doc.days.Wed : doc.Wed),
+            Thu: Boolean(doc.days ? doc.days.Thu : doc.Thu),
+            Fri: Boolean(doc.days ? doc.days.Fri : doc.Fri),
+            Sat: Boolean(doc.days ? doc.days.Sat : doc.Sat),
+            Sun: Boolean(doc.days ? doc.days.Sun : doc.Sun)
+        },
+        createdAt: doc.CreatedAt || doc.createdAt || "",
+        updatedAt: doc.UpdatedAt || doc.updatedAt || ""
+    };
+}
+
+function fromSsmsReminderDoc(doc) {
+    if (!doc) return null;
+    return {
+        id: String(doc.ReminderId || doc.id || doc._id),
+        userId: doc.UserId || doc.userId || "",
+        userName: doc.UserName || doc.userName || "",
+        text: doc.Text || doc.text || "",
+        time: doc.Time || doc.time || "",
+        createdAt: doc.CreatedAt || doc.createdAt || "",
+        updatedAt: doc.UpdatedAt || doc.updatedAt || ""
+    };
+}
+
+async function cloudantGetDoc(dbName, docId) {
+    const res = await cloudantRequest(`/${dbName}/${encodeURIComponent(docId)}`);
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`Cloudant read error (${res.status}): ${JSON.stringify(res.data)}`);
+    return res.data;
+}
+
+async function cloudantUpsertDoc(dbName, docId, payload) {
+    const existing = await cloudantGetDoc(dbName, docId);
+    const docToSave = {
+        ...payload,
+        _id: docId
+    };
+    if (existing && existing._rev) {
+        docToSave._rev = existing._rev;
+    } else {
+        delete docToSave._rev;
+    }
+
+    const res = await cloudantRequest(`/${dbName}/${encodeURIComponent(docId)}`, {
+        method: "PUT",
+        body: docToSave
+    });
+
+    if (!res.ok) {
+        throw new Error(`Cloudant write error (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+    return docToSave;
+}
+
+async function cloudantGetAllDocs(dbName) {
+    const res = await cloudantRequest(`/${dbName}/_all_docs?include_docs=true`);
+    if (!res.ok) {
+        throw new Error(`Cloudant _all_docs error (${res.status}): ${JSON.stringify(res.data)}`);
+    }
+    return (res.data.rows || [])
+        .map(r => r.doc)
+        .filter(doc => doc && !String(doc._id || "").startsWith("_design/"));
+}
+
 const dbHelpers = {
     async getUserById(userId) {
-        if (isFirebaseConnected) {
-            const doc = await db.collection("users").doc(userId).get();
-            return doc.exists ? doc.data() : null;
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_USERS, userId);
+            return fromSsmsUserDoc(doc);
         }
         return localDb.users[userId] || null;
     },
 
-
     async getUserByName(name) {
         const normalized = String(name || "").trim().toLowerCase();
-        if (isFirebaseConnected) {
-            const snapshot = await db.collection("users").where("nameLower", "==", normalized).limit(1).get();
-            return snapshot.empty ? null : snapshot.docs[0].data();
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_USERS);
+            const found = allDocs.find(u => String(u.Name || u.name || "").trim().toLowerCase() === normalized);
+            return fromSsmsUserDoc(found);
         }
         return Object.values(localDb.users).find(u => String(u.name || "").trim().toLowerCase() === normalized) || null;
     },
 
     async getUserByPhone(phone) {
         const normalized = String(phone || "").trim();
-        if (isFirebaseConnected) {
-            const snapshot = await db.collection("users").where("phone", "==", normalized).limit(1).get();
-            return snapshot.empty ? null : snapshot.docs[0].data();
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_USERS);
+            const found = allDocs.find(u => String(u.Phone || u.phone || "").trim() === normalized);
+            return fromSsmsUserDoc(found);
         }
         return Object.values(localDb.users).find(u => String(u.phone || "").trim() === normalized) || null;
     },
 
     async saveUser(userId, userData) {
-        const nameLower = String(userData.name || "").trim().toLowerCase();
-        const fullData = { ...userData, userId, nameLower, updatedAt: new Date().toISOString() };
-        if (isFirebaseConnected) {
-            await db.collection("users").doc(userId).set(fullData, { merge: true });
+        const fullData = {
+            ...userData,
+            userId,
+            updatedAt: new Date().toISOString()
+        };
+        if (isCloudantConnected) {
+            const ssmsDoc = toSsmsUserDoc(fullData);
+            await cloudantUpsertDoc(DB_USERS, userId, ssmsDoc);
         } else {
             localDb.users[userId] = { ...(localDb.users[userId] || {}), ...fullData };
             saveLocalData("users");
@@ -154,36 +365,63 @@ const dbHelpers = {
     },
 
     async getHabits(userId) {
-        if (isFirebaseConnected) {
-            const snapshot = await db.collection("habits").where("userId", "==", userId).get();
-            const habits = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-            habits.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
-            return habits;
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_HABITS);
+            const userHabits = [];
+            for (const doc of allDocs) {
+                if ((doc.UserId || doc.userId) === userId) {
+                    if (Array.isArray(doc.habits)) {
+                        doc.habits.forEach(h => userHabits.push(h));
+                    } else {
+                        userHabits.push(fromSsmsHabitDoc(doc));
+                    }
+                }
+            }
+            userHabits.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+            return userHabits;
         }
         return (localDb.habits[userId] || []);
     },
 
     async saveHabits(userId, habitsList) {
-        if (isFirebaseConnected) {
-            const batch = db.batch();
-            const snapshot = await db.collection("habits").where("userId", "==", userId).get();
-            snapshot.docs.forEach(doc => batch.delete(doc.ref));
-            
+        if (isCloudantConnected) {
             const user = await this.getUserById(userId);
-            const userName = user ? user.name : "Unknown";
-            
-            habitsList.forEach(habit => {
-                const docRef = db.collection("habits").doc(habit.id);
-                batch.set(docRef, {
-                    userId,
-                    userName,
-                    name: habit.name,
-                    days: habit.days,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                });
-            });
-            await batch.commit();
+            const userName = user ? user.name : "";
+            const nowIso = new Date().toISOString();
+
+            const allDocs = await cloudantGetAllDocs(DB_HABITS);
+            const existingUserDocs = allDocs.filter(d => (d.UserId || d.userId) === userId);
+            const incomingIds = new Set(habitsList.map(h => String(h.id)));
+
+            // Delete removed habits for this user
+            for (const oldDoc of existingUserDocs) {
+                if (!incomingIds.has(String(oldDoc._id))) {
+                    await cloudantRequest(`/${DB_HABITS}/${encodeURIComponent(oldDoc._id)}?rev=${encodeURIComponent(oldDoc._rev)}`, {
+                        method: "DELETE"
+                    });
+                }
+            }
+
+            // Upsert each habit row using exact SSMS dbo.Habits columns
+            for (const habit of habitsList) {
+                const habitId = String(habit.id);
+                const ssmsHabitRow = {
+                    HabitId: habitId,
+                    UserId: userId,
+                    UserName: userName,
+                    Name: habit.name,
+                    Mon: Boolean(habit.days?.Mon),
+                    Tue: Boolean(habit.days?.Tue),
+                    Wed: Boolean(habit.days?.Wed),
+                    Thu: Boolean(habit.days?.Thu),
+                    Fri: Boolean(habit.days?.Fri),
+                    Sat: Boolean(habit.days?.Sat),
+                    Sun: Boolean(habit.days?.Sun),
+                    CreatedAt: nowIso,
+                    UpdatedAt: nowIso
+                };
+                await cloudantUpsertDoc(DB_HABITS, habitId, ssmsHabitRow);
+            }
         } else {
             localDb.habits[userId] = habitsList.map(h => ({
                 id: h.id,
@@ -195,36 +433,56 @@ const dbHelpers = {
     },
 
     async getReminders(userId) {
-        if (isFirebaseConnected) {
-            const snapshot = await db.collection("reminders").where("userId", "==", userId).get();
-            const reminders = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-            reminders.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
-            return reminders;
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_REMINDERS);
+            const userReminders = [];
+            for (const doc of allDocs) {
+                if ((doc.UserId || doc.userId) === userId) {
+                    if (Array.isArray(doc.reminders)) {
+                        doc.reminders.forEach(r => userReminders.push(r));
+                    } else {
+                        userReminders.push(fromSsmsReminderDoc(doc));
+                    }
+                }
+            }
+            userReminders.sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
+            return userReminders;
         }
         return (localDb.reminders[userId] || []);
     },
 
     async saveReminders(userId, remindersList) {
-        if (isFirebaseConnected) {
-            const batch = db.batch();
-            const snapshot = await db.collection("reminders").where("userId", "==", userId).get();
-            snapshot.docs.forEach(doc => batch.delete(doc.ref));
-            
+        if (isCloudantConnected) {
             const user = await this.getUserById(userId);
-            const userName = user ? user.name : "Unknown";
-            
-            remindersList.forEach(reminder => {
-                const docRef = db.collection("reminders").doc(reminder.id);
-                batch.set(docRef, {
-                    userId,
-                    userName,
-                    text: reminder.text,
-                    time: reminder.time,
-                    createdAt: new Date().toISOString(),
-                    updatedAt: new Date().toISOString()
-                });
-            });
-            await batch.commit();
+            const userName = user ? user.name : "";
+            const nowIso = new Date().toISOString();
+
+            const allDocs = await cloudantGetAllDocs(DB_REMINDERS);
+            const existingUserDocs = allDocs.filter(d => (d.UserId || d.userId) === userId);
+            const incomingIds = new Set(remindersList.map(r => String(r.id)));
+
+            for (const oldDoc of existingUserDocs) {
+                if (!incomingIds.has(String(oldDoc._id))) {
+                    await cloudantRequest(`/${DB_REMINDERS}/${encodeURIComponent(oldDoc._id)}?rev=${encodeURIComponent(oldDoc._rev)}`, {
+                        method: "DELETE"
+                    });
+                }
+            }
+
+            // Upsert each reminder row using exact SSMS dbo.Reminders columns
+            for (const reminder of remindersList) {
+                const reminderId = String(reminder.id);
+                const ssmsReminderRow = {
+                    ReminderId: reminderId,
+                    UserId: userId,
+                    UserName: userName,
+                    Text: reminder.text,
+                    Time: reminder.time,
+                    CreatedAt: nowIso,
+                    UpdatedAt: nowIso
+                };
+                await cloudantUpsertDoc(DB_REMINDERS, reminderId, ssmsReminderRow);
+            }
         } else {
             localDb.reminders[userId] = remindersList.map(r => ({
                 id: r.id,
@@ -233,6 +491,237 @@ const dbHelpers = {
             }));
             saveLocalData("reminders");
         }
+    },
+
+    // =========================================================
+    // TASKS CRUD (IBM Cloudant + Local Fallback, User-Isolated)
+    // =========================================================
+    async getTasks(userId) {
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_TASKS);
+            const userTasks = allDocs
+                .filter(doc => (doc.UserId || doc.userId) === userId)
+                .map(doc => ({
+                    id: String(doc.TaskId || doc.id || doc._id),
+                    userId: doc.UserId || doc.userId,
+                    title: doc.Title || doc.title || "",
+                    description: doc.Description || doc.description || "",
+                    priority: doc.Priority || doc.priority || "medium",
+                    dueDate: doc.DueDate || doc.dueDate || "",
+                    category: doc.Category || doc.category || "General",
+                    status: doc.Status || doc.status || "pending",
+                    completedAt: doc.CompletedAt || doc.completedAt || null,
+                    createdAt: doc.CreatedAt || doc.createdAt || "",
+                    updatedAt: doc.UpdatedAt || doc.updatedAt || ""
+                }));
+            userTasks.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            return userTasks;
+        }
+        return Array.isArray(localDb.tasks[userId]) ? localDb.tasks[userId] : [];
+    },
+
+    async createTask(userId, taskData) {
+        const nowIso = new Date().toISOString();
+        const taskId = `TSK-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+        const task = {
+            id: taskId,
+            userId,
+            title: String(taskData.title || "").trim().slice(0, 200),
+            description: String(taskData.description || "").trim().slice(0, 500),
+            priority: ["low", "medium", "high"].includes(taskData.priority) ? taskData.priority : "medium",
+            dueDate: String(taskData.dueDate || "").trim().slice(0, 20),
+            category: String(taskData.category || "General").trim().slice(0, 50),
+            status: ["pending", "in_progress", "completed"].includes(taskData.status) ? taskData.status : "pending",
+            completedAt: taskData.status === "completed" ? nowIso : null,
+            createdAt: nowIso,
+            updatedAt: nowIso
+        };
+
+        if (isCloudantConnected) {
+            await cloudantUpsertDoc(DB_TASKS, taskId, {
+                TaskId: task.id,
+                UserId: userId,
+                Title: task.title,
+                Description: task.description,
+                Priority: task.priority,
+                DueDate: task.dueDate,
+                Category: task.category,
+                Status: task.status,
+                CompletedAt: task.completedAt,
+                CreatedAt: task.createdAt,
+                UpdatedAt: task.updatedAt
+            });
+        } else {
+            if (!Array.isArray(localDb.tasks[userId])) localDb.tasks[userId] = [];
+            localDb.tasks[userId].unshift(task);
+            saveLocalData("tasks");
+        }
+        return task;
+    },
+
+    async updateTask(userId, taskId, updates) {
+        const nowIso = new Date().toISOString();
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_TASKS, taskId);
+            if (!doc || (doc.UserId || doc.userId) !== userId) return null;
+            const nextStatus = updates.status !== undefined ? updates.status : (doc.Status || "pending");
+            const next = {
+                TaskId: taskId,
+                UserId: userId,
+                Title: updates.title !== undefined ? String(updates.title).trim().slice(0, 200) : (doc.Title || ""),
+                Description: updates.description !== undefined ? String(updates.description).trim().slice(0, 500) : (doc.Description || ""),
+                Priority: updates.priority !== undefined ? updates.priority : (doc.Priority || "medium"),
+                DueDate: updates.dueDate !== undefined ? updates.dueDate : (doc.DueDate || ""),
+                Category: updates.category !== undefined ? updates.category : (doc.Category || "General"),
+                Status: nextStatus,
+                CompletedAt: nextStatus === "completed" ? (updates.completedAt || doc.CompletedAt || nowIso) : null,
+                CreatedAt: doc.CreatedAt || nowIso,
+                UpdatedAt: nowIso
+            };
+            await cloudantUpsertDoc(DB_TASKS, taskId, next);
+            return {
+                id: next.TaskId,
+                userId: next.UserId,
+                title: next.Title,
+                description: next.Description,
+                priority: next.Priority,
+                dueDate: next.DueDate,
+                category: next.Category,
+                status: next.Status,
+                completedAt: next.CompletedAt,
+                createdAt: next.CreatedAt,
+                updatedAt: next.UpdatedAt
+            };
+        }
+
+        const list = Array.isArray(localDb.tasks[userId]) ? localDb.tasks[userId] : [];
+        const idx = list.findIndex(t => t.id === taskId);
+        if (idx === -1) return null;
+        const prev = list[idx];
+        const nextStatus = updates.status !== undefined ? updates.status : prev.status;
+        const updated = {
+            ...prev,
+            title: updates.title !== undefined ? String(updates.title).trim().slice(0, 200) : prev.title,
+            description: updates.description !== undefined ? String(updates.description).trim().slice(0, 500) : prev.description,
+            priority: updates.priority !== undefined ? updates.priority : prev.priority,
+            dueDate: updates.dueDate !== undefined ? updates.dueDate : prev.dueDate,
+            category: updates.category !== undefined ? updates.category : prev.category,
+            status: nextStatus,
+            completedAt: nextStatus === "completed" ? (updates.completedAt || prev.completedAt || nowIso) : null,
+            updatedAt: nowIso
+        };
+        list[idx] = updated;
+        localDb.tasks[userId] = list;
+        saveLocalData("tasks");
+        return updated;
+    },
+
+    async deleteTask(userId, taskId) {
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_TASKS, taskId);
+            if (!doc || (doc.UserId || doc.userId) !== userId) return false;
+            const res = await cloudantRequest(`/${DB_TASKS}/${encodeURIComponent(taskId)}?rev=${encodeURIComponent(doc._rev)}`, {
+                method: "DELETE"
+            });
+            return res.ok;
+        }
+        const list = Array.isArray(localDb.tasks[userId]) ? localDb.tasks[userId] : [];
+        const next = list.filter(t => t.id !== taskId);
+        if (next.length === list.length) return false;
+        localDb.tasks[userId] = next;
+        saveLocalData("tasks");
+        return true;
+    },
+
+    // =========================================================
+    // TASHASTU AI MEMORY (User-Specific, Consent-Controlled)
+    // =========================================================
+    defaultAiMemory(userId) {
+        return {
+            userId,
+            memoryEnabled: true,
+            consentGiven: true,
+            preferredLanguage: "auto",
+            personalGoals: "",
+            routinePreferences: "",
+            assistantSettings: {
+                voiceEnabled: true,
+                autoSpeak: true,
+                wakeWordEnabled: false,
+                morningBriefingEnabled: true
+            },
+            conversationHistory: [],
+            updatedAt: new Date().toISOString()
+        };
+    },
+
+    async getAiMemory(userId) {
+        const def = this.defaultAiMemory(userId);
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_AI_MEMORY, userId);
+            if (!doc) return def;
+            return {
+                ...def,
+                memoryEnabled: doc.MemoryEnabled !== undefined ? Boolean(doc.MemoryEnabled) : true,
+                consentGiven: doc.ConsentGiven !== undefined ? Boolean(doc.ConsentGiven) : true,
+                preferredLanguage: doc.PreferredLanguage || "auto",
+                personalGoals: doc.PersonalGoals || "",
+                routinePreferences: doc.RoutinePreferences || "",
+                assistantSettings: {
+                    ...def.assistantSettings,
+                    ...(doc.AssistantSettings || {})
+                },
+                conversationHistory: Array.isArray(doc.ConversationHistory) ? doc.ConversationHistory : [],
+                updatedAt: doc.UpdatedAt || def.updatedAt
+            };
+        }
+        return localDb.aiMemory[userId] ? { ...def, ...localDb.aiMemory[userId] } : def;
+    },
+
+    async saveAiMemory(userId, memData) {
+        const nowIso = new Date().toISOString();
+        const def = this.defaultAiMemory(userId);
+        const clean = {
+            ...def,
+            ...memData,
+            userId,
+            assistantSettings: {
+                ...def.assistantSettings,
+                ...(memData.assistantSettings || {})
+            },
+            conversationHistory: Array.isArray(memData.conversationHistory) ? memData.conversationHistory.slice(-40) : [],
+            updatedAt: nowIso
+        };
+
+        if (isCloudantConnected) {
+            await cloudantUpsertDoc(DB_AI_MEMORY, userId, {
+                UserId: userId,
+                MemoryEnabled: clean.memoryEnabled,
+                ConsentGiven: clean.consentGiven,
+                PreferredLanguage: clean.preferredLanguage,
+                PersonalGoals: clean.personalGoals,
+                RoutinePreferences: clean.routinePreferences,
+                AssistantSettings: clean.assistantSettings,
+                ConversationHistory: clean.conversationHistory,
+                UpdatedAt: nowIso
+            });
+        } else {
+            localDb.aiMemory[userId] = clean;
+            saveLocalData("aiMemory");
+        }
+        return clean;
+    },
+
+    async clearAiMemory(userId) {
+        const current = await this.getAiMemory(userId);
+        const cleared = {
+            ...current,
+            personalGoals: "",
+            routinePreferences: "",
+            conversationHistory: [],
+            updatedAt: new Date().toISOString()
+        };
+        return await this.saveAiMemory(userId, cleared);
     }
 };
 
@@ -324,10 +813,37 @@ function asyncHandler(handler){
 }
 
 app.get("/api/health", asyncHandler(async (req, res) => {
-    if (isFirebaseConnected) {
-        await db.collection("users").limit(1).get();
+    if (isCloudantConnected) {
+        await cloudantRequest(`/${DB_USERS}`);
     }
-    res.json({ ok: true, firebase: isFirebaseConnected });
+    res.json({
+        ok: true,
+        database: isCloudantConnected ? "IBM Cloudant" : "Local Fallback",
+        cloudant: isCloudantConnected
+    });
+}));
+
+app.get("/api/admin/tables", asyncHandler(async (req, res) => {
+    if (isCloudantConnected) {
+        const [usersDocs, habitsDocs, remindersDocs] = await Promise.all([
+            cloudantGetAllDocs(DB_USERS),
+            cloudantGetAllDocs(DB_HABITS),
+            cloudantGetAllDocs(DB_REMINDERS)
+        ]);
+        res.json({
+            source: "IBM Cloudant (Cloudant-vg - Exact SSMS Schema)",
+            users: usersDocs.map(fromSsmsUserDoc),
+            habits: habitsDocs.map(fromSsmsHabitDoc),
+            reminders: remindersDocs.map(fromSsmsReminderDoc)
+        });
+        return;
+    }
+    res.json({
+        source: "Local Fallback",
+        users: Object.values(localDb.users),
+        habits: [],
+        reminders: []
+    });
 }));
 
 async function sendSMS(phone, message) {
@@ -431,14 +947,13 @@ app.post("/api/register", asyncHandler(async (req, res) => {
 
     await dbHelpers.saveUser(userId, newUser);
     const userRecord = await dbHelpers.getUserById(userId);
+    const authToken = signSessionToken(userRecord);
 
-    res.status(201).json({ user: mapUser(userRecord) });
+    res.status(201).json({ user: mapUser(userRecord), authToken });
 }));
 
 app.post("/api/login", asyncHandler(async (req, res) => {
     const { username, password } = req.body;
-
-
 
     let record = await dbHelpers.getUserByName(username);
     if(!record){
@@ -464,8 +979,10 @@ app.post("/api/login", asyncHandler(async (req, res) => {
     console.log(`MESSAGE: Your account is logged in. User: ${record.name}`);
     console.log(`=======================================================\n`);
 
+    const authToken = signSessionToken(record);
     res.json({ 
-        user: mapUser(record)
+        user: mapUser(record),
+        authToken
     });
 }));
 
@@ -493,8 +1010,10 @@ app.post("/api/login/verify", asyncHandler(async (req, res) => {
     console.log(`MESSAGE: Your account is logged in this device. User: ${record.name}`);
     console.log(`=======================================================\n`);
 
+    const authToken = signSessionToken(record);
     res.json({ 
         user: mapUser(record),
+        authToken,
         alertMsg: `Your account is logged in this device. Notification sent to: ${record.phone}`
     });
 }));
@@ -619,6 +1138,47 @@ app.put("/api/users/:userId/reminders", asyncHandler(async (req, res) => {
     res.json({ reminders });
 }));
 
+// =========================================================
+// TASKS API ENDPOINTS (Authenticated + User-Isolated)
+// =========================================================
+const requireAuth = createAuthMiddleware(dbHelpers);
+
+app.get("/api/users/:userId/tasks", requireAuth, asyncHandler(async (req, res) => {
+    const tasks = await dbHelpers.getTasks(req.auth.userId);
+    res.json({ tasks });
+}));
+
+app.post("/api/users/:userId/tasks", requireAuth, asyncHandler(async (req, res) => {
+    const title = String(req.body.title || "").trim();
+    if (!title) {
+        res.status(400).json({ message: "Task title is required." });
+        return;
+    }
+    const task = await dbHelpers.createTask(req.auth.userId, req.body);
+    res.status(201).json({ task });
+}));
+
+app.patch("/api/users/:userId/tasks/:taskId", requireAuth, asyncHandler(async (req, res) => {
+    const updated = await dbHelpers.updateTask(req.auth.userId, req.params.taskId, req.body || {});
+    if (!updated) {
+        res.status(404).json({ message: "Task not found." });
+        return;
+    }
+    res.json({ task: updated });
+}));
+
+app.delete("/api/users/:userId/tasks/:taskId", requireAuth, asyncHandler(async (req, res) => {
+    const deleted = await dbHelpers.deleteTask(req.auth.userId, req.params.taskId);
+    if (!deleted) {
+        res.status(404).json({ message: "Task not found." });
+        return;
+    }
+    res.json({ ok: true, deletedTaskId: req.params.taskId });
+}));
+
+// Mount TASHASTU Intelligent Voice & Chat AI Assistant Router
+app.use("/api/tashastu", createTashastuRouter(dbHelpers));
+
 app.get("/api/users/:userId", asyncHandler(async (req, res) => {
     const record = await dbHelpers.getUserById(req.params.userId);
     if(!record){
@@ -629,16 +1189,32 @@ app.get("/api/users/:userId", asyncHandler(async (req, res) => {
     res.json({ user: mapUser(record) });
 }));
 
-
-
 app.patch("/api/users/:userId", asyncHandler(async (req, res) => {
-    const user = await dbHelpers.getUserById(req.params.userId);
+    let user = await dbHelpers.getUserById(req.params.userId);
     if(!user){
-        res.status(404).json({ message: "User not found." });
-        return;
+        if (!req.body.name) {
+            res.status(404).json({ message: "User not found." });
+            return;
+        }
+        const defaultPass = hashPassword(String(req.body.password || "1234"));
+        user = {
+            userId: req.params.userId,
+            name: String(req.body.name).trim(),
+            phone: String(req.body.phone || "").trim(),
+            passwordHash: defaultPass.hash,
+            passwordSalt: defaultPass.salt,
+            theme: "royal-purple",
+            xp: 0,
+            coins: 0,
+            streak: 0,
+            rank: "Beginner",
+            profilePhoto: "",
+            createdAt: new Date().toISOString()
+        };
     }
 
     const nextName = req.body.name !== undefined ? String(req.body.name).trim() : user.name;
+    const nextPhone = req.body.phone !== undefined ? String(req.body.phone).trim() : (user.phone || "");
     const nextAge = req.body.age === "" || req.body.age === undefined ? null : Number(req.body.age);
     const nextTheme = validThemes.has(req.body.theme) ? req.body.theme : user.theme;
     const nextPhoto = req.body.profilePhoto === undefined ? user.profilePhoto : String(req.body.profilePhoto || "");
@@ -649,6 +1225,7 @@ app.patch("/api/users/:userId", asyncHandler(async (req, res) => {
     const updatedUser = {
         ...user,
         name: nextName,
+        phone: nextPhone,
         age: nextAge,
         theme: nextTheme,
         profilePhoto: nextPhoto,

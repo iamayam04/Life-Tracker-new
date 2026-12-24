@@ -1,12 +1,17 @@
-const CACHE_NAME = "lifetracker-cache-v2";
+const CACHE_NAME = "lifetracker-cache-v4";
 const urlsToCache = [
   "/",
   "/login.html",
   "/register.html",
   "/dashboard.html",
+  "/pages/achievements.html",
+  "/pages/profile.html",
+  "/pages/setting.html",
   "/css/style.css",
+  "/css/tashastu.css",
   "/js/api.js",
   "/js/app.js",
+  "/js/tashastu.js",
   "/assets/image/alogo.jpg"
 ];
 

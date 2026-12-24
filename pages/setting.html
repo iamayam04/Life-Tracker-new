@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker — Settings</title>
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/tashastu.css">
+    <meta name="theme-color" content="#6200ea">
+</head>
+<body>
+    <video autoplay muted loop playsinline webkit-playsinline preload="auto" id="dashboardVideo">
+        <source id="dashboardVideoSource" src="../assets/image/purple.mp4" type="video/mp4">
+    </video>
+    <div class="dashboard-video-overlay"></div>
+
+    <div class="dashboard-container">
+        <div class="top-banner">
+            <img src="../assets/image/alogo.jpg" alt="Logo">
+            <h2>App & AI Settings</h2>
+            <nav class="top-banner-nav" aria-label="LifeTracker pages">
+                <a href="../dashboard.html" class="banner-nav-link">Dashboard</a>
+                <a href="achievements.html" class="banner-nav-link">Achievements</a>
+                <a href="profile.html" class="banner-nav-link">Profile</a>
+                <a href="setting.html" class="banner-nav-link active">Settings</a>
+            </nav>
+        </div>
+
+        <div class="subpage-grid">
+            <div class="subpage-card">
+                <h3>Appearance & Theme</h3>
+                <p style="font-size:13px;opacity:0.8;margin-bottom:12px;">Switch your LifeTracker dashboard theme (also controllable via TASHASTU voice commands).</p>
+                <select id="settingsThemeSelect" class="theme-select" style="width:100%;padding:12px;border-radius:8px;">
+                    <option value="royal-purple">Royal Purple</option>
+                    <option value="ocean-blue">Ocean Blue</option>
+                    <option value="ruby-red">Ruby Red</option>
+                    <option value="golden-yellow">Golden Yellow</option>
+                    <option value="emerald-glow">Emerald Glow</option>
+                </select>
+                <p id="themeFeedback" style="font-size:13px;color:#38bdf8;margin-top:10px;min-height:18px;"></p>
+            </div>
+
+            <div class="subpage-card">
+                <h3>TASHASTU AI Assistant</h3>
+                <p style="font-size:13px;opacity:0.8;margin-bottom:14px;">Manage AI memory, consent, preferred language, voice playback, and optional "Hey TASHASTU" wake-word.</p>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                    <button type="button" id="openAiMemoryBtn" class="tashastu-btn tashastu-btn-primary" style="padding:11px 16px;">🧠 Open AI Memory & Voice</button>
+                    <button type="button" id="openAiBriefingBtn" class="tashastu-btn" style="padding:11px 16px;">🌅 Morning Briefing</button>
+                </div>
+            </div>
+
+            <div class="subpage-card">
+                <h3>Session & Security</h3>
+                <p style="font-size:13px;opacity:0.8;margin-bottom:14px;">Signed in securely with per-user token isolation.</p>
+                <button type="button" id="settingsLogoutBtn" class="tashastu-btn tashastu-btn-danger" style="padding:11px 18px;">Logout</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="../js/api.js"></script>
+    <script>
+        (function () {
+            const user = JSON.parse(localStorage.getItem("currentUser"));
+            if (!user) {
+                window.location.href = "../login.html";
+                return;
+            }
+
+            const themeVideos = {
+                "royal-purple": "../assets/image/purple.mp4",
+                "ocean-blue": "../assets/image/blue ocean.mp4",
+                "ruby-red": "../assets/image/ruby red.mp4",
+                "golden-yellow": "../assets/image/yellow.mp4",
+                "emerald-glow": "../assets/image/emerald.mp4"
+            };
+
+            const select = document.getElementById("settingsThemeSelect");
+            function applyPageTheme(themeName) {
+                const valid = themeVideos[themeName] ? themeName : "royal-purple";
+                user.theme = valid;
+                document.body.className = `theme-${valid}`;
+                select.value = valid;
+                const src = document.getElementById("dashboardVideoSource");
+                const vid = document.getElementById("dashboardVideo");
+                if (src && vid) {
+                    src.setAttribute("src", themeVideos[valid]);
+                    vid.load();
+                    vid.play().catch(() => {});
+                }
+                localStorage.setItem("currentUser", JSON.stringify(user));
+                localStorage.setItem("lifeTrackerUser", JSON.stringify(user));
+            }
+            applyPageTheme(user.theme);
+
+            window.lifeTrackerSync = { applyThemeByName: applyPageTheme };
+
+            select.addEventListener("change", async () => {
+                applyPageTheme(select.value);
+                try {
+                    await window.lifeTrackerApi.updateUser(user.userId, { theme: select.value });
+                    document.getElementById("themeFeedback").textContent = "Theme updated and synced to IBM Cloudant.";
+                } catch {
+                    document.getElementById("themeFeedback").textContent = "Theme updated locally.";
+                }
+            });
+
+            document.getElementById("openAiMemoryBtn").addEventListener("click", () => {
+                if (window.tashastuAssistant) window.tashastuAssistant.open("memory");
+            });
+
+            document.getElementById("openAiBriefingBtn").addEventListener("click", () => {
+                if (window.tashastuAssistant) window.tashastuAssistant.open("briefing");
+            });
+
+            document.getElementById("settingsLogoutBtn").addEventListener("click", () => {
+                localStorage.removeItem("currentUser");
+                window.lifeTrackerApi.clearAuthToken();
+                window.location.href = "../login.html";
+            });
+        })();
+    </script>
+    <script src="../js/tashastu.js"></script>
+</body>
+</html>

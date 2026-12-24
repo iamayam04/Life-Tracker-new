@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeTracker — Profile</title>
+    <link rel="stylesheet" href="../css/style.css">
+    <link rel="stylesheet" href="../css/tashastu.css">
+    <meta name="theme-color" content="#6200ea">
+</head>
+<body>
+    <video autoplay muted loop playsinline webkit-playsinline preload="auto" id="dashboardVideo">
+        <source id="dashboardVideoSource" src="../assets/image/purple.mp4" type="video/mp4">
+    </video>
+    <div class="dashboard-video-overlay"></div>
+
+    <div class="dashboard-container">
+        <div class="top-banner">
+            <img src="../assets/image/alogo.jpg" alt="Logo">
+            <h2>My Profile</h2>
+            <nav class="top-banner-nav" aria-label="LifeTracker pages">
+                <a href="../dashboard.html" class="banner-nav-link">Dashboard</a>
+                <a href="achievements.html" class="banner-nav-link">Achievements</a>
+                <a href="profile.html" class="banner-nav-link active">Profile</a>
+                <a href="setting.html" class="banner-nav-link">Settings</a>
+            </nav>
+        </div>
+
+        <div class="subpage-grid">
+            <div class="subpage-card" style="text-align:center;">
+                <div class="profile-circle" style="width:160px;height:180px;margin:0 auto 16px;">
+                    <img id="profAvatar" src="../assets/image/profile.jpg" alt="Profile">
+                </div>
+                <h3 id="profName">User</h3>
+                <p id="profUserId" style="opacity:0.75;font-size:13px;"></p>
+                <p id="profPhone" style="margin-top:8px;font-size:14px;"></p>
+                <p id="profAge" style="margin-top:4px;font-size:14px;"></p>
+            </div>
+
+            <div class="subpage-card">
+                <h3>Edit Profile Details</h3>
+                <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
+                    <label for="profNameInput" style="font-size:13px;opacity:0.8;">Display Name</label>
+                    <input type="text" id="profNameInput" style="padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;">
+                    <label for="profAgeInput" style="font-size:13px;opacity:0.8;">Age</label>
+                    <input type="number" id="profAgeInput" min="1" max="120" style="padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(255,255,255,0.08);color:#fff;">
+                    <button type="button" id="profSaveBtn" class="tashastu-btn tashastu-btn-primary" style="padding:12px;">Save Profile</button>
+                    <p id="profFeedback" style="font-size:13px;color:#38bdf8;min-height:18px;"></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="../js/api.js"></script>
+    <script>
+        (function () {
+            let user = JSON.parse(localStorage.getItem("currentUser"));
+            if (!user) {
+                window.location.href = "../login.html";
+                return;
+            }
+            document.body.classList.add(`theme-${user.theme || "royal-purple"}`);
+
+            const savedPhoto = localStorage.getItem(`profilePhoto_${user.userId}`) || user.profilePhoto;
+            if (savedPhoto) document.getElementById("profAvatar").src = savedPhoto;
+
+            function render() {
+                document.getElementById("profName").textContent = user.name || "User";
+                document.getElementById("profUserId").textContent = `ID: ${user.userId}`;
+                document.getElementById("profPhone").textContent = `Phone: ${user.phone || "Not set"}`;
+                document.getElementById("profAge").textContent = `Age: ${user.age || "Not set"}`;
+                document.getElementById("profNameInput").value = user.name || "";
+                document.getElementById("profAgeInput").value = user.age || "";
+            }
+            render();
+
+            document.getElementById("profSaveBtn").addEventListener("click", async () => {
+                const name = document.getElementById("profNameInput").value.trim();
+                const age = document.getElementById("profAgeInput").value.trim();
+                if (!name) return;
+                user.name = name;
+                user.age = age ? Number(age) : "";
+                localStorage.setItem("currentUser", JSON.stringify(user));
+                localStorage.setItem("lifeTrackerUser", JSON.stringify(user));
+                render();
+                try {
+                    await window.lifeTrackerApi.updateUser(user.userId, { name: user.name, age: user.age });
+                    document.getElementById("profFeedback").textContent = "Profile updated in IBM Cloudant.";
+                } catch {
+                    document.getElementById("profFeedback").textContent = "Profile saved locally.";
+                }
+            });
+        })();
+    </script>
+    <script src="../js/tashastu.js"></script>
+</body>
+</html>

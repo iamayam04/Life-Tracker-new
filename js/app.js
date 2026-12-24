@@ -5,6 +5,32 @@ let currentDay = getDayName(selectedDate);
 let isViewingLiveDate = true;
 let currentUser = JSON.parse(localStorage.getItem("currentUser"));
 
+if (!currentUser && new URLSearchParams(window.location.search).get("demo") === "1") {
+    currentUser = {
+        userId: "LT-6102-8841",
+        name: "Rohan Sharma",
+        phone: "9811223344",
+        age: 22,
+        xp: 145,
+        coins: 290,
+        streak: 5,
+        rank: "Pro Tracker",
+        theme: "royal-purple"
+    };
+    localStorage.setItem("currentUser", JSON.stringify(currentUser));
+    localStorage.setItem(`lifeTrackerHabits_${currentUser.userId}`, JSON.stringify([
+        { id: "h1", name: "Morning Workout & Yoga (45 min)", days: { Mon: true, Tue: true, Wed: true, Thu: true, Fri: true, Sat: true, Sun: false } },
+        { id: "h2", name: "DSA & Coding Practice (2 hrs)", days: { Mon: true, Tue: true, Wed: true, Thu: false, Fri: true, Sat: true, Sun: true } },
+        { id: "h3", name: "Drink 3L Water Daily", days: { Mon: true, Tue: true, Wed: true, Thu: true, Fri: true, Sat: true, Sun: true } },
+        { id: "h4", name: "Read Technical Book (30 min)", days: { Mon: true, Tue: false, Wed: true, Thu: true, Fri: true, Sat: false, Sun: true } }
+    ]));
+    localStorage.setItem(`lifeTrackerReminders_${currentUser.userId}`, JSON.stringify([
+        { id: "r1", text: "Morning Coding Session", time: "07:30 AM" },
+        { id: "r2", text: "Drink Water & Stretch", time: "01:00 PM" },
+        { id: "r3", text: "Review Daily Habit Goals", time: "09:30 PM" }
+    ]));
+}
+
 if(!currentUser){
     alert("Please login first.");
     window.location.href = "login.html";
@@ -470,6 +496,9 @@ function addHabit(){
 
 function logout(){
     localStorage.removeItem("currentUser");
+    if (window.lifeTrackerApi && typeof window.lifeTrackerApi.clearAuthToken === "function") {
+        window.lifeTrackerApi.clearAuthToken();
+    }
     window.location.href = "login.html";
 }
 
@@ -1248,6 +1277,200 @@ function setupCopyButton(btnId, textId) {
 }
 
 setupCopyButton("copyPasswordChangeOtpBtn", "passwordChangeOtpText");
+
+// === TASKS FEATURE (IBM Cloudant + TASHASTU Live Sync) ===
+const tasksKey = `lifeTrackerTasks_${currentUser.userId}`;
+let tasks = JSON.parse(localStorage.getItem(tasksKey)) || [];
+const taskInput = document.getElementById("taskInput");
+const taskPrioritySelect = document.getElementById("taskPrioritySelect");
+const taskDueDateInput = document.getElementById("taskDueDateInput");
+const addTaskBtn = document.getElementById("addTaskBtn");
+const taskBody = document.getElementById("taskBody");
+const tasksSummaryBadge = document.getElementById("tasksSummaryBadge");
+
+function saveTasksLocally() {
+    localStorage.setItem(tasksKey, JSON.stringify(tasks));
+}
+
+function renderTasks() {
+    if (!taskBody) return;
+    taskBody.innerHTML = "";
+
+    const pendingCount = tasks.filter((t) => t.status !== "completed").length;
+    if (tasksSummaryBadge) {
+        tasksSummaryBadge.textContent = `${pendingCount} Pending • ${tasks.length} Total`;
+    }
+
+    if (tasks.length === 0) {
+        const row = document.createElement("tr");
+        row.innerHTML = `<td colspan="5" class="empty-state">No tasks added yet. Add one above or ask TASHASTU!</td>`;
+        taskBody.appendChild(row);
+        return;
+    }
+
+    tasks.forEach((task) => {
+        const isDone = task.status === "completed";
+        const row = document.createElement("tr");
+        if (isDone) row.classList.add("task-done-row");
+
+        const checkCell = document.createElement("td");
+        const checkBtn = document.createElement("button");
+        checkBtn.type = "button";
+        checkBtn.className = `tick-btn${isDone ? " completed" : ""}`;
+        checkBtn.innerHTML = isDone ? "&check;" : "";
+        checkBtn.title = isDone ? "Mark pending" : "Mark completed";
+        checkBtn.setAttribute("aria-label", `Toggle ${task.title}`);
+        checkBtn.addEventListener("click", () => toggleTaskStatus(task));
+        checkCell.appendChild(checkBtn);
+        row.appendChild(checkCell);
+
+        const titleCell = document.createElement("td");
+        titleCell.className = "task-title-cell";
+        titleCell.textContent = task.title;
+        row.appendChild(titleCell);
+
+        const priorityCell = document.createElement("td");
+        const badge = document.createElement("span");
+        const prio = (task.priority || "medium").toLowerCase();
+        badge.className = `task-priority-badge priority-${prio}`;
+        badge.textContent = prio.charAt(0).toUpperCase() + prio.slice(1);
+        priorityCell.appendChild(badge);
+        row.appendChild(priorityCell);
+
+        const dueCell = document.createElement("td");
+        dueCell.textContent = task.dueDate || "—";
+        row.appendChild(dueCell);
+
+        const actionCell = document.createElement("td");
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "delete-reminder-btn";
+        delBtn.innerHTML = "&times;";
+        delBtn.title = "Delete task";
+        delBtn.addEventListener("click", () => {
+            if (confirm(`Delete task "${task.title}"?`)) {
+                deleteTaskItem(task.id);
+            }
+        });
+        actionCell.appendChild(delBtn);
+        row.appendChild(actionCell);
+
+        taskBody.appendChild(row);
+    });
+}
+
+async function loadTasksFromDatabase() {
+    if (!window.lifeTrackerApi || !currentUser.userId || !window.lifeTrackerApi.getAuthToken()) {
+        renderTasks();
+        return;
+    }
+
+    try {
+        const result = await window.lifeTrackerApi.getTasks(currentUser.userId);
+        if (Array.isArray(result.tasks)) {
+            tasks = result.tasks;
+            saveTasksLocally();
+            renderTasks();
+        }
+    } catch (error) {
+        console.warn("Tasks database load notice:", error.message);
+        renderTasks();
+    }
+}
+
+async function addTaskItem() {
+    if (!taskInput) return;
+    const title = taskInput.value.trim();
+    if (!title) {
+        alert("Please enter a task title.");
+        return;
+    }
+
+    const priority = taskPrioritySelect ? taskPrioritySelect.value : "medium";
+    const dueDate = taskDueDateInput ? taskDueDateInput.value : "";
+
+    try {
+        if (window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            const result = await window.lifeTrackerApi.createTask(currentUser.userId, { title, priority, dueDate });
+            if (result.task) {
+                tasks.unshift(result.task);
+                saveTasksLocally();
+                renderTasks();
+                taskInput.value = "";
+                if (taskDueDateInput) taskDueDateInput.value = "";
+                return;
+            }
+        }
+    } catch (error) {
+        console.warn("Database task create failed, saving locally:", error.message);
+    }
+
+    tasks.unshift({
+        id: `task_${Date.now()}`,
+        title,
+        priority,
+        dueDate,
+        status: "pending"
+    });
+    saveTasksLocally();
+    renderTasks();
+    taskInput.value = "";
+    if (taskDueDateInput) taskDueDateInput.value = "";
+}
+
+async function toggleTaskStatus(task) {
+    const nextStatus = task.status === "completed" ? "pending" : "completed";
+    task.status = nextStatus;
+    saveTasksLocally();
+    renderTasks();
+
+    try {
+        if (window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            await window.lifeTrackerApi.updateTask(currentUser.userId, task.id, { status: nextStatus });
+        }
+    } catch (error) {
+        console.warn("Database task update failed:", error.message);
+    }
+}
+
+async function deleteTaskItem(taskId) {
+    tasks = tasks.filter((t) => t.id !== taskId);
+    saveTasksLocally();
+    renderTasks();
+
+    try {
+        if (window.lifeTrackerApi && window.lifeTrackerApi.getAuthToken()) {
+            await window.lifeTrackerApi.deleteTask(currentUser.userId, taskId);
+        }
+    } catch (error) {
+        console.warn("Database task delete failed:", error.message);
+    }
+}
+
+if (addTaskBtn) {
+    addTaskBtn.addEventListener("click", addTaskItem);
+}
+if (taskInput) {
+    taskInput.addEventListener("keypress", (event) => {
+        if (event.key === "Enter") addTaskItem();
+    });
+}
+
+renderTasks();
+loadTasksFromDatabase();
+
+// Expose live sync hooks for TASHASTU AI Assistant
+window.lifeTrackerSync = {
+    refreshTasks: loadTasksFromDatabase,
+    refreshHabits: loadHabitsFromDatabase,
+    refreshReminders: loadRemindersFromDatabase,
+    refreshProfile: loadUserProfileFromDatabase,
+    applyThemeByName(themeName) {
+        if (!themeVideos[themeName]) return;
+        currentUser.theme = themeName;
+        applyTheme();
+    }
+};
 
 
 
