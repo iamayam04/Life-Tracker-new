@@ -1,20 +1,42 @@
 const express = require("express");
 const { createAuthMiddleware, createRateLimiter } = require("./auth");
 const { confirmPendingAction, cancelPendingAction, ALLOWED_TOOLS } = require("./tools");
-const { runTashastuChat, generateMorningBriefing, isGeminiConfigured, getGeminiModel } = require("./geminiService");
+const {
+    runTathasthuChat,
+    generateMorningBriefing,
+    FRIENDLY_ERROR_MSG,
+    isGeminiConfigured,
+    getGeminiModel
+} = require("./geminiService");
 
-function createTashastuRouter(dbHelpers) {
+function normalizeMemoryPayload(memory) {
+    const goals = Array.isArray(memory.personalGoals)
+        ? memory.personalGoals
+        : String(memory.personalGoals || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    const routine = (memory.routinePreferences && typeof memory.routinePreferences === "object")
+        ? memory.routinePreferences
+        : { wakeTime: "", focusStyle: String(memory.routinePreferences || "").trim() };
+    return {
+        ...memory,
+        personalGoals: goals,
+        routinePreferences: routine,
+        conversationCount: Array.isArray(memory.conversationHistory) ? memory.conversationHistory.length : 0
+    };
+}
+
+function createTathasthuRouter(dbHelpers) {
     const router = express.Router();
     const requireAuth = createAuthMiddleware(dbHelpers);
     const chatLimiter = createRateLimiter({ windowMs: 60000, maxRequests: 25 });
 
-    // Protect all TASHASTU routes with signed token authentication
     router.use(requireAuth);
 
     router.get("/status", (req, res) => {
         res.json({
             ok: true,
-            assistant: "TASHASTU",
+            assistant: "TATHASTHU",
+            tagline: "You Speak. It Acts.",
+            wakeWord: "Hey TATHASTHU",
             geminiConfigured: isGeminiConfigured(),
             model: getGeminiModel(),
             allowedToolsCount: ALLOWED_TOOLS.size,
@@ -28,15 +50,15 @@ function createTashastuRouter(dbHelpers) {
             const inputMode = req.body?.inputMode === "voice" ? "voice" : "text";
 
             if (!rawMessage) {
-                res.status(400).json({ message: "Message cannot be empty." });
+                res.status(400).json({ ok: false, message: "Kuch likhiye ya boliye." });
                 return;
             }
             if (rawMessage.length > 2000) {
-                res.status(400).json({ message: "Message is too long (maximum 2000 characters)." });
+                res.status(400).json({ ok: false, message: "Message thoda chhota rakhiye (max 2000 characters)." });
                 return;
             }
 
-            const result = await runTashastuChat({
+            const result = await runTathasthuChat({
                 user: req.authenticatedUser,
                 message: rawMessage,
                 dbHelpers,
@@ -48,12 +70,13 @@ function createTashastuRouter(dbHelpers) {
                 ...result
             });
         } catch (err) {
-            console.error("TASHASTU chat error:", err);
-            const status = err.statusCode || (String(err.message || "").includes("API_KEY") ? 503 : 500);
+            console.error("[TATHASTHU /chat error]:", err?.cause || err);
+            const status = err.statusCode || 503;
             res.status(status).json({
                 ok: false,
-                code: err.code || "AI_ERROR",
-                message: err.message || "TASHASTU encountered an error processing your request."
+                retryable: true,
+                code: err.code || "AI_UNAVAILABLE",
+                message: FRIENDLY_ERROR_MSG
             });
         }
     });
@@ -62,39 +85,39 @@ function createTashastuRouter(dbHelpers) {
         try {
             const confirmationId = String(req.body?.confirmationId || "").trim();
             if (!confirmationId) {
-                res.status(400).json({ ok: false, message: "confirmationId is required." });
+                res.status(400).json({ ok: false, message: "Confirmation ID missing hai." });
                 return;
             }
 
             const result = await confirmPendingAction(req.auth.userId, confirmationId, dbHelpers);
             if (!result.ok) {
-                res.status(result.status || 400).json({ ok: false, message: result.error });
+                res.status(result.status || 400).json({ ok: false, message: result.error || "Action confirm nahi ho paya." });
                 return;
             }
 
             res.json({
                 ok: true,
-                message: `Confirmed and completed: ${result.summary}`,
+                message: `Done! ${result.summary}.`,
                 toolName: result.toolName,
                 data: result.data,
                 clientActions: result.clientActions || []
             });
         } catch (err) {
-            console.error("TASHASTU confirm-action error:", err);
-            res.status(500).json({ ok: false, message: "Failed to execute confirmed action." });
+            console.error("[TATHASTHU /confirm-action error]:", err);
+            res.status(500).json({ ok: false, retryable: true, message: FRIENDLY_ERROR_MSG });
         }
     });
 
     router.post("/cancel-action", (req, res) => {
         const confirmationId = String(req.body?.confirmationId || "").trim();
         if (!confirmationId) {
-            res.status(400).json({ ok: false, message: "confirmationId is required." });
+            res.status(400).json({ ok: false, message: "Confirmation ID missing hai." });
             return;
         }
         const result = cancelPendingAction(req.auth.userId, confirmationId);
         res.json({
             ok: true,
-            message: result.ok ? `Cancelled: ${result.summary}. No changes were made.` : "Action already cancelled."
+            message: result.ok ? "Thik hai, cancel kar diya! Koi change nahi hua." : "Already cancelled."
         });
     });
 
@@ -103,32 +126,18 @@ function createTashastuRouter(dbHelpers) {
             const briefing = await generateMorningBriefing(req.authenticatedUser, dbHelpers);
             res.json({ ok: true, briefing });
         } catch (err) {
-            console.error("TASHASTU briefing error:", err);
-            res.status(500).json({ ok: false, message: "Failed to load morning briefing." });
+            console.error("[TATHASTHU /briefing error]:", err);
+            res.status(500).json({ ok: false, retryable: true, message: FRIENDLY_ERROR_MSG });
         }
     });
 
     router.get("/memory", async (req, res) => {
         try {
             const memory = await dbHelpers.getAiMemory(req.auth.userId);
-            const normalizedGoals = Array.isArray(memory.personalGoals)
-                ? memory.personalGoals
-                : String(memory.personalGoals || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-            const normalizedRoutine = (memory.routinePreferences && typeof memory.routinePreferences === "object")
-                ? memory.routinePreferences
-                : { wakeTime: "", focusStyle: String(memory.routinePreferences || "").trim() };
-            res.json({
-                ok: true,
-                memory: {
-                    ...memory,
-                    personalGoals: normalizedGoals,
-                    routinePreferences: normalizedRoutine,
-                    conversationCount: Array.isArray(memory.conversationHistory) ? memory.conversationHistory.length : 0
-                }
-            });
+            res.json({ ok: true, memory: normalizeMemoryPayload(memory) });
         } catch (err) {
-            console.error("TASHASTU get memory error:", err);
-            res.status(500).json({ ok: false, message: "Failed to load AI memory." });
+            console.error("[TATHASTHU GET /memory error]:", err);
+            res.status(500).json({ ok: false, retryable: true, message: FRIENDLY_ERROR_MSG });
         }
     });
 
@@ -140,26 +149,19 @@ function createTashastuRouter(dbHelpers) {
 
             let nextGoals = current.personalGoals;
             if (body.personalGoals !== undefined) {
-                if (Array.isArray(body.personalGoals)) {
-                    nextGoals = body.personalGoals.map(g => String(g || "").trim().slice(0, 140)).filter(Boolean).slice(0, 20);
-                } else {
-                    nextGoals = String(body.personalGoals).split(/\r?\n/).map(g => g.trim().slice(0, 140)).filter(Boolean).slice(0, 20);
-                }
+                nextGoals = Array.isArray(body.personalGoals)
+                    ? body.personalGoals.map((g) => String(g || "").trim().slice(0, 140)).filter(Boolean).slice(0, 20)
+                    : String(body.personalGoals).split(/\r?\n/).map((g) => g.trim().slice(0, 140)).filter(Boolean).slice(0, 20);
             }
 
             let nextRoutine = current.routinePreferences;
             if (body.routinePreferences !== undefined) {
-                if (body.routinePreferences && typeof body.routinePreferences === "object") {
-                    nextRoutine = {
+                nextRoutine = (body.routinePreferences && typeof body.routinePreferences === "object")
+                    ? {
                         wakeTime: String(body.routinePreferences.wakeTime || "").trim().slice(0, 40),
                         focusStyle: String(body.routinePreferences.focusStyle || "").trim().slice(0, 200)
-                    };
-                } else {
-                    nextRoutine = {
-                        wakeTime: "",
-                        focusStyle: String(body.routinePreferences || "").trim().slice(0, 200)
-                    };
-                }
+                    }
+                    : { wakeTime: "", focusStyle: String(body.routinePreferences || "").trim().slice(0, 200) };
             }
 
             const updated = {
@@ -176,7 +178,8 @@ function createTashastuRouter(dbHelpers) {
                         voiceEnabled: body.assistantSettings.voiceEnabled !== undefined ? Boolean(body.assistantSettings.voiceEnabled) : current.assistantSettings?.voiceEnabled,
                         autoSpeak: body.assistantSettings.autoSpeak !== undefined ? Boolean(body.assistantSettings.autoSpeak) : current.assistantSettings?.autoSpeak,
                         wakeWordEnabled: body.assistantSettings.wakeWordEnabled !== undefined ? Boolean(body.assistantSettings.wakeWordEnabled) : current.assistantSettings?.wakeWordEnabled,
-                        morningBriefingEnabled: body.assistantSettings.morningBriefingEnabled !== undefined ? Boolean(body.assistantSettings.morningBriefingEnabled) : current.assistantSettings?.morningBriefingEnabled
+                        morningBriefingEnabled: body.assistantSettings.morningBriefingEnabled !== undefined ? Boolean(body.assistantSettings.morningBriefingEnabled) : current.assistantSettings?.morningBriefingEnabled,
+                        notificationsEnabled: body.assistantSettings.notificationsEnabled !== undefined ? Boolean(body.assistantSettings.notificationsEnabled) : current.assistantSettings?.notificationsEnabled
                     } : {})
                 }
             };
@@ -186,30 +189,24 @@ function createTashastuRouter(dbHelpers) {
             }
 
             await dbHelpers.saveAiMemory(req.auth.userId, updated);
-            res.json({
-                ok: true,
-                memory: {
-                    ...updated,
-                    conversationCount: Array.isArray(updated.conversationHistory) ? updated.conversationHistory.length : 0
-                }
-            });
+            res.json({ ok: true, memory: normalizeMemoryPayload(updated) });
         } catch (err) {
-            console.error("TASHASTU update memory error:", err);
-            res.status(500).json({ ok: false, message: "Failed to save AI memory settings." });
+            console.error("[TATHASTHU PUT /memory error]:", err);
+            res.status(500).json({ ok: false, retryable: true, message: FRIENDLY_ERROR_MSG });
         }
     });
 
     router.delete("/memory", async (req, res) => {
         try {
             const cleared = await dbHelpers.clearAiMemory(req.auth.userId);
-            res.json({ ok: true, memory: cleared, message: "TASHASTU AI memory cleared successfully." });
+            res.json({ ok: true, memory: normalizeMemoryPayload(cleared), message: "Conversation memory cleared!" });
         } catch (err) {
-            console.error("TASHASTU clear memory error:", err);
-            res.status(500).json({ ok: false, message: "Failed to clear AI memory." });
+            console.error("[TATHASTHU DELETE /memory error]:", err);
+            res.status(500).json({ ok: false, retryable: true, message: FRIENDLY_ERROR_MSG });
         }
     });
 
     return router;
 }
 
-module.exports = { createTashastuRouter };
+module.exports = { createTathasthuRouter };

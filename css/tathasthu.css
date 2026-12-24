@@ -1,0 +1,976 @@
+/* =========================================================
+   TATHASTHU AI — Clean, Friendly, Minimal UI & Dog Mascot
+   "You Speak. It Acts."
+   ========================================================= */
+
+:root {
+    --tath-bg: #121122;
+    --tath-surface: #1b1a30;
+    --tath-surface-soft: rgba(255, 255, 255, 0.06);
+    --tath-border: rgba(255, 255, 255, 0.12);
+    --tath-text: #f8fafc;
+    --tath-muted: #a5b0c7;
+    --tath-accent: #7c3aed;
+    --tath-accent-2: #2563eb;
+    --tath-blue: #38bdf8;
+    --tath-green: #22c55e;
+    --tath-amber: #f59e0b;
+    --tath-red: #ef4444;
+    --tath-gradient: linear-gradient(135deg, #7c3aed, #2563eb);
+    --tath-shadow: 0 18px 48px rgba(4, 6, 20, 0.55);
+    --tath-font: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+body.light-theme .tathasthu-root,
+.tathasthu-root[data-theme="light"] {
+    --tath-bg: #ffffff;
+    --tath-surface: #f4f6fb;
+    --tath-surface-soft: #eef2ff;
+    --tath-border: rgba(15, 23, 42, 0.12);
+    --tath-text: #0f172a;
+    --tath-muted: #475569;
+    --tath-shadow: 0 16px 40px rgba(15, 23, 42, 0.16);
+}
+
+.tathasthu-root,
+.tathasthu-root * {
+    box-sizing: border-box;
+    font-family: var(--tath-font);
+}
+
+/* ================= PEEKING FLOATING DOG NOTCH ================= */
+
+.tathasthu-notch {
+    position: fixed;
+    right: 0;
+    top: 48%;
+    z-index: 9500;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 8px;
+    border-radius: 999px 0 0 999px;
+    background: var(--tath-bg);
+    border: 1px solid var(--tath-border);
+    border-right: none;
+    color: var(--tath-text);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    transform: translateX(12px);
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, opacity 0.2s ease;
+}
+
+.tathasthu-notch:hover {
+    transform: translateX(0);
+    box-shadow: 0 10px 30px rgba(124, 58, 237, 0.42);
+}
+
+.tathasthu-notch.dragging {
+    cursor: grabbing;
+    transform: translateX(0) scale(1.03);
+    transition: none;
+}
+
+.tathasthu-notch.panel-open {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(48px);
+}
+
+.tathasthu-notch-mascot-wrap {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.tathasthu-notch-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+    padding-right: 4px;
+}
+
+.tathasthu-notch-name {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+    color: var(--tath-text);
+}
+
+.tathasthu-notch-status {
+    font-size: 10px;
+    color: var(--tath-muted);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.tathasthu-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tath-green);
+    flex-shrink: 0;
+}
+
+.tathasthu-status-dot.state-listening { background: var(--tath-blue); }
+.tathasthu-status-dot.state-thinking,
+.tathasthu-status-dot.state-working { background: var(--tath-accent); }
+.tathasthu-status-dot.state-speaking { background: var(--tath-blue); }
+.tathasthu-status-dot.state-success { background: var(--tath-green); }
+.tathasthu-status-dot.state-error { background: var(--tath-amber); }
+
+/* ================= INTERACTIVE DOG MASCOT ANIMATIONS ================= */
+
+.tathasthu-mascot-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    pointer-events: none;
+    transform-origin: center 75%;
+    transition: filter 0.25s ease, transform 0.25s ease;
+    filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.28));
+}
+
+/* 1. Idle: Gentle floating movement */
+.tathasthu-mascot-img.state-idle {
+    animation: tathDogFloat 3.6s ease-in-out infinite;
+}
+
+/* 2. Welcome: Small friendly greeting bounce & tilt */
+.tathasthu-mascot-img.state-welcome {
+    animation: tathDogWelcome 1.1s cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+
+/* 3. Listening: Subtle ear-perk wiggle with blue glow */
+.tathasthu-mascot-img.state-listening {
+    filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.9)) drop-shadow(0 2px 6px rgba(37, 99, 235, 0.6));
+    animation: tathDogListen 0.9s ease-in-out infinite;
+}
+
+/* 4. Thinking / Working: Playful head tilt */
+.tathasthu-mascot-img.state-thinking,
+.tathasthu-mascot-img.state-working {
+    filter: drop-shadow(0 0 10px rgba(124, 58, 237, 0.7));
+    animation: tathDogThink 1.4s ease-in-out infinite;
+}
+
+/* 5. Speaking: Subtle mouth/head bounce synced with playback */
+.tathasthu-mascot-img.state-speaking {
+    filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.75));
+    animation: tathDogSpeak 0.34s ease-in-out infinite alternate;
+}
+
+/* 6. Success: Happy bounce with green glow */
+.tathasthu-mascot-img.state-success {
+    filter: drop-shadow(0 0 14px rgba(34, 197, 94, 0.9));
+    animation: tathDogSuccess 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) 2;
+}
+
+/* 7. Error: Gentle quizzical head tilt */
+.tathasthu-mascot-img.state-error {
+    filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.75));
+    animation: tathDogError 0.65s ease both;
+}
+
+@keyframes tathDogFloat {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-4px); }
+}
+
+@keyframes tathDogWelcome {
+    0% { transform: scale(0.86) rotate(0deg); }
+    35% { transform: scale(1.06) rotate(-7deg) translateY(-5px); }
+    70% { transform: scale(1.02) rotate(5deg) translateY(-2px); }
+    100% { transform: scale(1) rotate(0deg) translateY(0); }
+}
+
+@keyframes tathDogListen {
+    0%, 100% { transform: scale(1) rotate(-2deg); }
+    50% { transform: scale(1.06, 1.03) rotate(2.5deg) translateY(-2px); }
+}
+
+@keyframes tathDogThink {
+    0%, 100% { transform: rotate(-7deg) translateY(0); }
+    50% { transform: rotate(5deg) translateY(-3px); }
+}
+
+@keyframes tathDogSpeak {
+    0% { transform: scaleY(0.97) scaleX(1.02) translateY(0); }
+    100% { transform: scaleY(1.05) scaleX(0.98) translateY(-2px); }
+}
+
+@keyframes tathDogSuccess {
+    0%, 100% { transform: translateY(0) scale(1); }
+    45% { transform: translateY(-8px) scale(1.08); }
+}
+
+@keyframes tathDogError {
+    0% { transform: rotate(0deg); }
+    50% { transform: rotate(-11deg); }
+    100% { transform: rotate(-8deg); }
+}
+
+/* ================= MAIN CLEAN CHAT PANEL ================= */
+
+.tathasthu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9550;
+    background: rgba(5, 7, 18, 0.35);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
+}
+
+.tathasthu-backdrop.open {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.tathasthu-panel {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: 396px;
+    max-width: calc(100vw - 24px);
+    z-index: 9600;
+    display: flex;
+    flex-direction: column;
+    border-radius: 20px;
+    background: var(--tath-bg);
+    border: 1px solid var(--tath-border);
+    box-shadow: var(--tath-shadow);
+    color: var(--tath-text);
+    overflow: hidden;
+    transform: translateX(115%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
+}
+
+.tathasthu-panel.open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+
+/* Minimal Header (ONLY Mascot, Name, Status, Settings, Close) */
+.tathasthu-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--tath-surface);
+    border-bottom: 1px solid var(--tath-border);
+    flex-shrink: 0;
+}
+
+.tathasthu-header-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.tathasthu-header-avatar {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+}
+
+.tathasthu-header-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.tathasthu-header-name {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    color: var(--tath-text);
+}
+
+.tathasthu-header-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--tath-muted);
+    margin-top: 1px;
+}
+
+.tathasthu-thinking-dots {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    margin-left: 2px;
+}
+
+.tathasthu-thinking-dots.visible {
+    display: inline-flex;
+}
+
+.tathasthu-thinking-dots span {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--tath-blue);
+    animation: tathDotPulse 1s infinite ease-in-out;
+}
+
+.tathasthu-thinking-dots span:nth-child(2) { animation-delay: 0.18s; }
+.tathasthu-thinking-dots span:nth-child(3) { animation-delay: 0.36s; }
+
+@keyframes tathDotPulse {
+    0%, 80%, 100% { opacity: 0.3; transform: scale(0.75); }
+    40% { opacity: 1; transform: scale(1.2); }
+}
+
+.tathasthu-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tathasthu-icon-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-surface-soft);
+    color: var(--tath-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 15px;
+    transition: background 0.18s ease, transform 0.15s ease;
+}
+
+.tathasthu-icon-btn:hover {
+    background: rgba(124, 58, 237, 0.22);
+    transform: translateY(-1px);
+}
+
+.tathasthu-icon-btn.active {
+    background: var(--tath-gradient);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+/* Auth warning bar (only if token missing) */
+.tathasthu-auth-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: rgba(245, 158, 11, 0.14);
+    border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+    font-size: 12.5px;
+}
+
+/* Body container */
+.tathasthu-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Chat scroll area */
+.tathasthu-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    scroll-behavior: smooth;
+}
+
+.tathasthu-messages::-webkit-scrollbar {
+    width: 5px;
+}
+
+.tathasthu-messages::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 999px;
+}
+
+/* Welcome Screen */
+.tathasthu-welcome {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 16px 10px 12px;
+    margin: auto 0;
+}
+
+.tathasthu-welcome-mascot {
+    width: 118px;
+    height: 118px;
+    margin-bottom: 10px;
+}
+
+.tathasthu-welcome-title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--tath-text);
+}
+
+.tathasthu-welcome-tagline {
+    margin: 4px 0 18px;
+    font-size: 12.5px;
+    color: var(--tath-muted);
+}
+
+/* ONLY 4 clean quick-action buttons */
+.tathasthu-quick-grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.tathasthu-quick-btn {
+    padding: 11px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-surface);
+    color: var(--tath-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: border-color 0.18s ease, background 0.18s ease, transform 0.15s ease;
+}
+
+.tathasthu-quick-btn:hover {
+    border-color: var(--tath-blue);
+    background: rgba(124, 58, 237, 0.16);
+    transform: translateY(-1px);
+}
+
+/* Message Rows */
+.tathasthu-msg-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: 100%;
+    animation: tathFadeUp 0.2s ease both;
+}
+
+@keyframes tathFadeUp {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.tathasthu-msg-row.user {
+    justify-content: flex-end;
+}
+
+.tathasthu-msg-row.assistant {
+    justify-content: flex-start;
+}
+
+.tathasthu-msg-avatar {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    margin-bottom: 18px;
+}
+
+.tathasthu-msg-col {
+    display: flex;
+    flex-direction: column;
+    max-width: 82%;
+}
+
+.tathasthu-msg-row.user .tathasthu-msg-col {
+    align-items: flex-end;
+}
+
+.tathasthu-bubble {
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 14px;
+    line-height: 1.48;
+    word-break: break-word;
+    white-space: pre-wrap;
+}
+
+.tathasthu-msg-row.user .tathasthu-bubble {
+    background: var(--tath-gradient);
+    color: #ffffff;
+    border-bottom-right-radius: 4px;
+}
+
+.tathasthu-msg-row.assistant .tathasthu-bubble {
+    background: var(--tath-surface);
+    border: 1px solid var(--tath-border);
+    color: var(--tath-text);
+    border-bottom-left-radius: 4px;
+}
+
+.tathasthu-msg-row.error .tathasthu-bubble {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.1);
+}
+
+.tathasthu-msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--tath-muted);
+}
+
+.tathasthu-inline-action {
+    border: none;
+    background: transparent;
+    color: var(--tath-blue);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+}
+
+.tathasthu-inline-action:hover {
+    text-decoration: underline;
+}
+
+.tathasthu-retry-btn {
+    margin-top: 8px;
+    padding: 7px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--tath-blue);
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--tath-text);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    align-self: flex-start;
+}
+
+.tathasthu-retry-btn:hover {
+    background: rgba(56, 189, 248, 0.26);
+}
+
+/* Action Badges */
+.tathasthu-action-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 6px;
+}
+
+.tathasthu-action-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, 0.14);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.3);
+}
+
+body.light-theme .tathasthu-action-tag,
+.tathasthu-root[data-theme="light"] .tathasthu-action-tag {
+    color: #15803d;
+}
+
+/* Approval / Confirmation Card */
+.tathasthu-confirm-card {
+    margin-top: 8px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--tath-surface);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.tathasthu-confirm-card.plan-card {
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.tathasthu-confirm-summary {
+    font-size: 13px;
+    line-height: 1.4;
+    margin-bottom: 10px;
+    color: var(--tath-text);
+}
+
+.tathasthu-confirm-btns {
+    display: flex;
+    gap: 8px;
+}
+
+.tathasthu-btn {
+    padding: 8px 13px;
+    border-radius: 10px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-surface-soft);
+    color: var(--tath-text);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+
+.tathasthu-btn-primary {
+    background: var(--tath-gradient);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+.tathasthu-btn-danger {
+    background: #dc2626;
+    border-color: transparent;
+    color: #ffffff;
+}
+
+.tathasthu-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Typing indicator with mascot */
+.tathasthu-typing-bubble {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    background: var(--tath-surface);
+    border: 1px solid var(--tath-border);
+}
+
+.tathasthu-typing-bubble span {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--tath-blue);
+    animation: tathDotPulse 1.1s infinite ease-in-out;
+}
+
+.tathasthu-typing-bubble span:nth-child(2) { animation-delay: 0.18s; }
+.tathasthu-typing-bubble span:nth-child(3) { animation-delay: 0.36s; }
+
+/* Live Voice Listening / Speaking Strip (only visible when active) */
+.tathasthu-voice-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    background: rgba(37, 99, 235, 0.14);
+    border-top: 1px solid var(--tath-border);
+    font-size: 12.5px;
+    color: var(--tath-text);
+}
+
+.tathasthu-voice-bar.visible {
+    display: flex;
+}
+
+.tathasthu-voice-bar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.tathasthu-voice-bar-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Simple Composer */
+.tathasthu-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px 12px;
+    background: var(--tath-surface);
+    border-top: 1px solid var(--tath-border);
+    flex-shrink: 0;
+}
+
+.tathasthu-input {
+    flex: 1;
+    min-width: 0;
+    padding: 11px 13px;
+    border-radius: 12px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-bg);
+    color: var(--tath-text);
+    font-size: 14px;
+    outline: none;
+}
+
+.tathasthu-input::placeholder {
+    color: var(--tath-muted);
+}
+
+.tathasthu-input:focus {
+    border-color: var(--tath-blue);
+}
+
+.tathasthu-mic-btn,
+.tathasthu-send-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    border: 1px solid var(--tath-border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 17px;
+    flex-shrink: 0;
+}
+
+.tathasthu-mic-btn {
+    background: var(--tath-surface-soft);
+    color: var(--tath-text);
+}
+
+.tathasthu-mic-btn.listening {
+    background: #2563eb;
+    border-color: #38bdf8;
+    color: #ffffff;
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.7);
+}
+
+.tathasthu-send-btn {
+    background: var(--tath-gradient);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+/* ================= CONSOLIDATED SETTINGS PANEL ================= */
+
+.tathasthu-settings-drawer {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background: var(--tath-bg);
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.tathasthu-settings-drawer.open {
+    display: flex;
+}
+
+.tathasthu-settings-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    background: var(--tath-surface);
+    border-bottom: 1px solid var(--tath-border);
+}
+
+.tathasthu-settings-top h4 {
+    margin: 0;
+    font-size: 14.5px;
+    color: var(--tath-text);
+}
+
+.tathasthu-settings-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.tathasthu-setting-card {
+    padding: 13px;
+    border-radius: 14px;
+    background: var(--tath-surface);
+    border: 1px solid var(--tath-border);
+}
+
+.tathasthu-setting-card h5 {
+    margin: 0 0 10px;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--tath-blue);
+}
+
+.tathasthu-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--tath-border);
+}
+
+.tathasthu-toggle-row:last-child {
+    border-bottom: none;
+}
+
+.tathasthu-toggle-row strong {
+    display: block;
+    font-size: 13px;
+    color: var(--tath-text);
+}
+
+.tathasthu-toggle-row small {
+    font-size: 11.5px;
+    color: var(--tath-muted);
+}
+
+.tathasthu-switch {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.tathasthu-switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.tathasthu-slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.4);
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.tathasthu-slider::before {
+    content: "";
+    position: absolute;
+    left: 3px;
+    top: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.2s ease;
+}
+
+.tathasthu-switch input:checked + .tathasthu-slider {
+    background: var(--tath-gradient);
+}
+
+.tathasthu-switch input:checked + .tathasthu-slider::before {
+    transform: translateX(18px);
+}
+
+.tathasthu-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 10px;
+}
+
+.tathasthu-field label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--tath-muted);
+}
+
+.tathasthu-select,
+.tathasthu-textarea {
+    width: 100%;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--tath-border);
+    background: var(--tath-bg);
+    color: var(--tath-text);
+    font-size: 13px;
+}
+
+.tathasthu-briefing-box {
+    font-size: 13px;
+    line-height: 1.48;
+    color: var(--tath-text);
+    margin-top: 8px;
+}
+
+/* ================= MOBILE RESPONSIVENESS ================= */
+
+@media (max-width: 768px) {
+    .tathasthu-notch {
+        padding: 5px 8px 5px 6px;
+        transform: translateX(10px);
+    }
+    .tathasthu-notch-text {
+        display: none;
+    }
+    .tathasthu-notch-mascot-wrap {
+        width: 46px;
+        height: 46px;
+    }
+    .tathasthu-panel {
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        max-width: 100%;
+        height: 86vh;
+        height: 86dvh;
+        border-radius: 20px 20px 0 0;
+        border-bottom: none;
+        transform: translateY(105%);
+    }
+    .tathasthu-panel.open {
+        transform: translateY(0);
+    }
+}
+
+/* ================= REDUCED MOTION SUPPORT ================= */
+
+@media (prefers-reduced-motion: reduce) {
+    .tathasthu-mascot-img,
+    .tathasthu-mascot-img.state-idle,
+    .tathasthu-mascot-img.state-welcome,
+    .tathasthu-mascot-img.state-listening,
+    .tathasthu-mascot-img.state-thinking,
+    .tathasthu-mascot-img.state-working,
+    .tathasthu-mascot-img.state-speaking,
+    .tathasthu-mascot-img.state-success,
+    .tathasthu-mascot-img.state-error,
+    .tathasthu-thinking-dots span,
+    .tathasthu-typing-bubble span {
+        animation: none !important;
+        transition: none !important;
+    }
+}

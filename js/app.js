@@ -1278,7 +1278,7 @@ function setupCopyButton(btnId, textId) {
 
 setupCopyButton("copyPasswordChangeOtpBtn", "passwordChangeOtpText");
 
-// === TASKS FEATURE (IBM Cloudant + TASHASTU Live Sync) ===
+// === TASKS FEATURE (IBM Cloudant + TATHASTHU Live Sync) ===
 const tasksKey = `lifeTrackerTasks_${currentUser.userId}`;
 let tasks = JSON.parse(localStorage.getItem(tasksKey)) || [];
 const taskInput = document.getElementById("taskInput");
@@ -1303,7 +1303,7 @@ function renderTasks() {
 
     if (tasks.length === 0) {
         const row = document.createElement("tr");
-        row.innerHTML = `<td colspan="5" class="empty-state">No tasks added yet. Add one above or ask TASHASTU!</td>`;
+        row.innerHTML = `<td colspan="5" class="empty-state">No tasks added yet. Add one above or ask TATHASTHU!</td>`;
         taskBody.appendChild(row);
         return;
     }
@@ -1459,7 +1459,7 @@ if (taskInput) {
 renderTasks();
 loadTasksFromDatabase();
 
-// Expose live sync hooks for TASHASTU AI Assistant
+// Expose live sync hooks for TATHASTHU AI Assistant
 window.lifeTrackerSync = {
     refreshTasks: loadTasksFromDatabase,
     refreshHabits: loadHabitsFromDatabase,

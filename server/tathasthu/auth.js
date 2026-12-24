@@ -5,7 +5,7 @@ const SESSION_SECRET = (
     process.env.SESSION_SECRET ||
     crypto
         .createHash("sha256")
-        .update(`lifetracker-tashastu-${process.env.CLOUDANT_APIKEY || "local-secret-salt"}`)
+        .update(`lifetracker-tathasthu-${process.env.CLOUDANT_APIKEY || "local-secret-salt"}`)
         .digest("hex")
 );
 
@@ -43,6 +43,7 @@ function signSessionToken(user) {
         .replace(/=/g, "")
         .replace(/\+/g, "-")
         .replace(/\//g, "_");
+
     return `${header}.${payload}.${signature}`;
 }
 
@@ -90,72 +91,87 @@ function createAuthMiddleware(dbHelpers) {
         try {
             const token = extractBearerToken(req);
             if (!token) {
-                res.status(401).json({ message: "Authentication required. Please log in to use TASHASTU." });
+                res.status(401).json({
+                    ok: false,
+                    message: "Please login again to use TATHASTHU."
+                });
                 return;
             }
 
-            const decoded = verifySessionToken(token);
-            if (!decoded || !decoded.userId) {
-                res.status(401).json({ message: "Session expired or invalid token. Please log in again." });
+            const payload = verifySessionToken(token);
+            if (!payload || !payload.userId) {
+                res.status(401).json({
+                    ok: false,
+                    message: "Your session expired. Please login again."
+                });
                 return;
             }
 
-            const user = await dbHelpers.getUserById(decoded.userId);
+            const user = await dbHelpers.getUserById(payload.userId);
             if (!user) {
-                res.status(401).json({ message: "Authenticated user account not found." });
+                res.status(401).json({
+                    ok: false,
+                    message: "Account not found. Please login again."
+                });
                 return;
             }
 
-            // Enforce strict user isolation if route specifies :userId
             if (req.params && req.params.userId && req.params.userId !== user.userId) {
-                res.status(403).json({ message: "Forbidden: You can only access your own LifeTracker data." });
+                res.status(403).json({
+                    ok: false,
+                    message: "Access denied. You can only access your own LifeTracker data."
+                });
                 return;
             }
 
-            req.auth = {
-                userId: user.userId,
-                name: user.name
-            };
+            req.auth = { userId: user.userId };
             req.authenticatedUser = user;
             next();
         } catch (err) {
-            console.error("Auth middleware error:", err);
-            res.status(500).json({ message: "Authentication verification failed." });
+            console.error("TATHASTHU auth middleware error:", err);
+            res.status(500).json({ ok: false, message: "Abhi connection mein thodi problem hai. Please dobara try karo." });
         }
     };
 }
 
-function createRateLimiter({ windowMs = 60000, maxRequests = 25 } = {}) {
+function createRateLimiter({ windowMs = 60 * 1000, maxRequests = 25 } = {}) {
     const buckets = new Map();
 
-    // Periodic cleanup every 5 minutes
     setInterval(() => {
         const now = Date.now();
-        for (const [key, timestamps] of buckets.entries()) {
-            const active = timestamps.filter(ts => now - ts < windowMs);
-            if (active.length === 0) buckets.delete(key);
-            else buckets.set(key, active);
+        for (const [key, entry] of buckets.entries()) {
+            if (now - entry.windowStart > windowMs * 2) {
+                buckets.delete(key);
+            }
         }
-    }, 5 * 60 * 1000).unref();
+    }, windowMs).unref();
 
     return function rateLimit(req, res, next) {
         const key = (req.auth && req.auth.userId) || req.ip || "anon";
         const now = Date.now();
-        const history = (buckets.get(key) || []).filter(ts => now - ts < windowMs);
+        let entry = buckets.get(key);
 
-        if (history.length >= maxRequests) {
-            const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - history[0])) / 1000));
-            res.setHeader("Retry-After", String(retryAfterSec));
+        if (!entry || now - entry.windowStart >= windowMs) {
+            entry = { count: 0, windowStart: now };
+            buckets.set(key, entry);
+        }
+
+        entry.count += 1;
+        const remaining = Math.max(0, maxRequests - entry.count);
+        res.setHeader("X-RateLimit-Limit", String(maxRequests));
+        res.setHeader("X-RateLimit-Remaining", String(remaining));
+
+        if (entry.count > maxRequests) {
+            const retryAfterSec = Math.ceil((windowMs - (now - entry.windowStart)) / 1000);
+            res.setHeader("Retry-After", String(Math.max(1, retryAfterSec)));
             res.status(429).json({
-                message: `Too many requests to TASHASTU. Please wait ${retryAfterSec} seconds and try again.`,
-                retryAfter: retryAfterSec
+                ok: false,
+                retryable: true,
+                message: `Thoda ruk jaiye — ${Math.max(1, retryAfterSec)} seconds baad dobara try karo.`
             });
             return;
         }
 
-        history.push(now);
-        buckets.set(key, history);
-        res.setHeader("X-RateLimit-Remaining", String(Math.max(0, maxRequests - history.length)));
         next();
     };
 }

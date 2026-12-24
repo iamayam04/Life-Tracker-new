@@ -1,4 +1,4 @@
-const CACHE_NAME = "lifetracker-cache-v4";
+const CACHE_NAME = "lifetracker-cache-v5";
 const urlsToCache = [
   "/",
   "/login.html",
@@ -8,11 +8,12 @@ const urlsToCache = [
   "/pages/profile.html",
   "/pages/setting.html",
   "/css/style.css",
-  "/css/tashastu.css",
+  "/css/tathasthu.css",
   "/js/api.js",
   "/js/app.js",
-  "/js/tashastu.js",
-  "/assets/image/alogo.jpg"
+  "/js/tathasthu.js",
+  "/assets/image/alogo.jpg",
+  "/assets/image/tathasthu-mascot.png"
 ];
 
 // Install Event

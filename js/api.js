@@ -180,41 +180,50 @@
                 method: "DELETE"
             });
         },
-        async tashastuStatus(){
-            return request("/tashastu/status");
+        async getGoals(userId){
+            return request(`/users/${encodeURIComponent(userId)}/goals`);
         },
-        async tashastuChat(payload){
-            return request("/tashastu/chat", {
+        async createGoal(userId, goal){
+            return request(`/users/${encodeURIComponent(userId)}/goals`, {
+                method: "POST",
+                body: goal
+            });
+        },
+        async tathasthuStatus(){
+            return request("/tathasthu/status");
+        },
+        async tathasthuChat(payload){
+            return request("/tathasthu/chat", {
                 method: "POST",
                 body: payload
             });
         },
-        async tashastuConfirmAction(confirmationId){
-            return request("/tashastu/confirm-action", {
+        async tathasthuConfirmAction(confirmationId){
+            return request("/tathasthu/confirm-action", {
                 method: "POST",
                 body: { confirmationId }
             });
         },
-        async tashastuCancelAction(confirmationId){
-            return request("/tashastu/cancel-action", {
+        async tathasthuCancelAction(confirmationId){
+            return request("/tathasthu/cancel-action", {
                 method: "POST",
                 body: { confirmationId }
             });
         },
-        async tashastuBriefing(refresh = false){
-            return request(`/tashastu/briefing${refresh ? "?refresh=1" : ""}`);
+        async tathasthuBriefing(refresh = false){
+            return request(`/tathasthu/briefing${refresh ? "?refresh=1" : ""}`);
         },
-        async tashastuGetMemory(){
-            return request("/tashastu/memory");
+        async tathasthuGetMemory(){
+            return request("/tathasthu/memory");
         },
-        async tashastuUpdateMemory(updates){
-            return request("/tashastu/memory", {
+        async tathasthuUpdateMemory(updates){
+            return request("/tathasthu/memory", {
                 method: "PUT",
                 body: updates
             });
         },
-        async tashastuClearMemory(){
-            return request("/tashastu/memory", {
+        async tathasthuClearMemory(){
+            return request("/tathasthu/memory", {
                 method: "DELETE"
             });
         }

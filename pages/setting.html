@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LifeTracker — Settings</title>
     <link rel="stylesheet" href="../css/style.css">
-    <link rel="stylesheet" href="../css/tashastu.css">
+    <link rel="stylesheet" href="../css/tathasthu.css">
     <meta name="theme-color" content="#6200ea">
 </head>
 <body>
@@ -29,7 +29,7 @@
         <div class="subpage-grid">
             <div class="subpage-card">
                 <h3>Appearance & Theme</h3>
-                <p style="font-size:13px;opacity:0.8;margin-bottom:12px;">Switch your LifeTracker dashboard theme (also controllable via TASHASTU voice commands).</p>
+                <p style="font-size:13px;opacity:0.8;margin-bottom:12px;">Switch your LifeTracker dashboard theme (also controllable via TATHASTHU voice commands).</p>
                 <select id="settingsThemeSelect" class="theme-select" style="width:100%;padding:12px;border-radius:8px;">
                     <option value="royal-purple">Royal Purple</option>
                     <option value="ocean-blue">Ocean Blue</option>
@@ -41,18 +41,18 @@
             </div>
 
             <div class="subpage-card">
-                <h3>TASHASTU AI Assistant</h3>
-                <p style="font-size:13px;opacity:0.8;margin-bottom:14px;">Manage AI memory, consent, preferred language, voice playback, and optional "Hey TASHASTU" wake-word.</p>
+                <h3>TATHASTHU AI Assistant</h3>
+                <p style="font-size:13px;opacity:0.8;margin-bottom:14px;">Manage conversation memory, language, spoken replies, Morning Briefing, and optional "Hey TATHASTHU" wake word.</p>
                 <div style="display:flex;gap:10px;flex-wrap:wrap;">
-                    <button type="button" id="openAiMemoryBtn" class="tashastu-btn tashastu-btn-primary" style="padding:11px 16px;">🧠 Open AI Memory & Voice</button>
-                    <button type="button" id="openAiBriefingBtn" class="tashastu-btn" style="padding:11px 16px;">🌅 Morning Briefing</button>
+                    <button type="button" id="openAiMemoryBtn" class="tathasthu-btn tathasthu-btn-primary" style="padding:11px 16px;">⚙️ Open TATHASTHU Settings</button>
+                    <button type="button" id="openAiChatBtn" class="tathasthu-btn" style="padding:11px 16px;">💬 Chat with TATHASTHU</button>
                 </div>
             </div>
 
             <div class="subpage-card">
                 <h3>Session & Security</h3>
                 <p style="font-size:13px;opacity:0.8;margin-bottom:14px;">Signed in securely with per-user token isolation.</p>
-                <button type="button" id="settingsLogoutBtn" class="tashastu-btn tashastu-btn-danger" style="padding:11px 18px;">Logout</button>
+                <button type="button" id="settingsLogoutBtn" class="tathasthu-btn tathasthu-btn-danger" style="padding:11px 18px;">Logout</button>
             </div>
         </div>
     </div>
@@ -105,11 +105,11 @@
             });
 
             document.getElementById("openAiMemoryBtn").addEventListener("click", () => {
-                if (window.tashastuAssistant) window.tashastuAssistant.open("memory");
+                if (window.tathasthuAssistant) window.tathasthuAssistant.open(true);
             });
 
-            document.getElementById("openAiBriefingBtn").addEventListener("click", () => {
-                if (window.tashastuAssistant) window.tashastuAssistant.open("briefing");
+            document.getElementById("openAiChatBtn").addEventListener("click", () => {
+                if (window.tathasthuAssistant) window.tathasthuAssistant.open(false);
             });
 
             document.getElementById("settingsLogoutBtn").addEventListener("click", () => {
@@ -119,6 +119,6 @@
             });
         })();
     </script>
-    <script src="../js/tashastu.js"></script>
+    <script src="../js/tathasthu.js"></script>
 </body>
 </html>

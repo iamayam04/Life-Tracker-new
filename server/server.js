@@ -4,8 +4,8 @@ const express = require("express");
 const cors = require("cors");
 const fs = require("fs");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
-const { signSessionToken, createAuthMiddleware } = require("./tashastu/auth");
-const { createTashastuRouter } = require("./tashastu/routes");
+const { signSessionToken, createAuthMiddleware } = require("./tathasthu/auth");
+const { createTathasthuRouter } = require("./tathasthu/routes");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -30,17 +30,19 @@ const DB_USERS = "lifetracker_users";
 const DB_HABITS = "lifetracker_habits";
 const DB_REMINDERS = "lifetracker_reminders";
 const DB_TASKS = "lifetracker_tasks";
+const DB_GOALS = "lifetracker_goals";
 const DB_AI_MEMORY = "lifetracker_ai_memory";
 
 let isCloudantConnected = false;
 let iamTokenCache = { token: null, expiresAt: 0 };
-let localDb = { users: {}, habits: {}, reminders: {}, tasks: {}, aiMemory: {} };
+let localDb = { users: {}, habits: {}, reminders: {}, tasks: {}, goals: {}, aiMemory: {} };
 
 const dataFolder = path.join(__dirname, "data");
 const usersFile = path.join(dataFolder, "users.json");
 const habitsFile = path.join(dataFolder, "habits.json");
 const remindersFile = path.join(dataFolder, "reminders.json");
 const tasksFile = path.join(dataFolder, "tasks.json");
+const goalsFile = path.join(dataFolder, "goals.json");
 const aiMemoryFile = path.join(dataFolder, "ai_memory.json");
 
 function ensureDirectoryExistence(filePath) {
@@ -58,6 +60,7 @@ function loadLocalData() {
         if (fs.existsSync(habitsFile)) localDb.habits = JSON.parse(fs.readFileSync(habitsFile, "utf8") || "{}");
         if (fs.existsSync(remindersFile)) localDb.reminders = JSON.parse(fs.readFileSync(remindersFile, "utf8") || "{}");
         if (fs.existsSync(tasksFile)) localDb.tasks = JSON.parse(fs.readFileSync(tasksFile, "utf8") || "{}");
+        if (fs.existsSync(goalsFile)) localDb.goals = JSON.parse(fs.readFileSync(goalsFile, "utf8") || "{}");
         if (fs.existsSync(aiMemoryFile)) localDb.aiMemory = JSON.parse(fs.readFileSync(aiMemoryFile, "utf8") || "{}");
     } catch (e) {
         console.error("Failed to load local fallback data:", e.message);
@@ -78,6 +81,9 @@ function saveLocalData(type) {
         } else if (type === "tasks") {
             ensureDirectoryExistence(tasksFile);
             fs.writeFileSync(tasksFile, JSON.stringify(localDb.tasks, null, 4), "utf8");
+        } else if (type === "goals") {
+            ensureDirectoryExistence(goalsFile);
+            fs.writeFileSync(goalsFile, JSON.stringify(localDb.goals, null, 4), "utf8");
         } else if (type === "aiMemory") {
             ensureDirectoryExistence(aiMemoryFile);
             fs.writeFileSync(aiMemoryFile, JSON.stringify(localDb.aiMemory, null, 4), "utf8");
@@ -156,7 +162,7 @@ async function cloudantRequest(endpoint, options = {}) {
 }
 
 async function ensureCloudantDatabases() {
-    for (const dbName of [DB_USERS, DB_HABITS, DB_REMINDERS, DB_TASKS, DB_AI_MEMORY]) {
+    for (const dbName of [DB_USERS, DB_HABITS, DB_REMINDERS, DB_TASKS, DB_GOALS, DB_AI_MEMORY]) {
         const check = await cloudantRequest(`/${dbName}`, { method: "GET" });
         if (check.status === 404) {
             const create = await cloudantRequest(`/${dbName}`, { method: "PUT" });
@@ -179,7 +185,7 @@ async function initializeDatabase() {
             isCloudantConnected = true;
             console.log("\n========================================================");
             console.log("IBM Cloudant Database connected successfully!");
-            console.log(`Active Databases: ${DB_USERS}, ${DB_HABITS}, ${DB_REMINDERS}, ${DB_TASKS}, ${DB_AI_MEMORY}`);
+            console.log(`Active Databases: ${DB_USERS}, ${DB_HABITS}, ${DB_REMINDERS}, ${DB_TASKS}, ${DB_GOALS}, ${DB_AI_MEMORY}`);
             console.log("========================================================\n");
             return;
         } catch (err) {
@@ -508,7 +514,9 @@ const dbHelpers = {
                     description: doc.Description || doc.description || "",
                     priority: doc.Priority || doc.priority || "medium",
                     dueDate: doc.DueDate || doc.dueDate || "",
+                    dueTime: doc.DueTime || doc.dueTime || "",
                     category: doc.Category || doc.category || "General",
+                    goalId: doc.GoalId || doc.goalId || "",
                     status: doc.Status || doc.status || "pending",
                     completedAt: doc.CompletedAt || doc.completedAt || null,
                     createdAt: doc.CreatedAt || doc.createdAt || "",
@@ -530,7 +538,9 @@ const dbHelpers = {
             description: String(taskData.description || "").trim().slice(0, 500),
             priority: ["low", "medium", "high"].includes(taskData.priority) ? taskData.priority : "medium",
             dueDate: String(taskData.dueDate || "").trim().slice(0, 20),
+            dueTime: String(taskData.dueTime || "").trim().slice(0, 20),
             category: String(taskData.category || "General").trim().slice(0, 50),
+            goalId: String(taskData.goalId || "").trim().slice(0, 80),
             status: ["pending", "in_progress", "completed"].includes(taskData.status) ? taskData.status : "pending",
             completedAt: taskData.status === "completed" ? nowIso : null,
             createdAt: nowIso,
@@ -545,7 +555,9 @@ const dbHelpers = {
                 Description: task.description,
                 Priority: task.priority,
                 DueDate: task.dueDate,
+                DueTime: task.dueTime,
                 Category: task.category,
+                GoalId: task.goalId,
                 Status: task.status,
                 CompletedAt: task.completedAt,
                 CreatedAt: task.createdAt,
@@ -634,7 +646,130 @@ const dbHelpers = {
     },
 
     // =========================================================
-    // TASHASTU AI MEMORY (User-Specific, Consent-Controlled)
+    // GOALS CRUD (IBM Cloudant + Local Fallback, User-Isolated)
+    // =========================================================
+    async getGoals(userId) {
+        if (isCloudantConnected) {
+            const allDocs = await cloudantGetAllDocs(DB_GOALS);
+            const userGoals = allDocs
+                .filter(doc => (doc.UserId || doc.userId) === userId)
+                .map(doc => ({
+                    id: String(doc.GoalId || doc.id || doc._id),
+                    userId: doc.UserId || doc.userId,
+                    title: doc.Title || doc.title || "",
+                    category: doc.Category || doc.category || "Personal",
+                    deadline: doc.Deadline || doc.deadline || "",
+                    status: doc.Status || doc.status || "active",
+                    milestones: Array.isArray(doc.Milestones || doc.milestones) ? (doc.Milestones || doc.milestones) : [],
+                    createdAt: doc.CreatedAt || doc.createdAt || "",
+                    updatedAt: doc.UpdatedAt || doc.updatedAt || ""
+                }));
+            userGoals.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            return userGoals;
+        }
+        return Array.isArray(localDb.goals[userId]) ? localDb.goals[userId] : [];
+    },
+
+    async createGoal(userId, goalData) {
+        const nowIso = new Date().toISOString();
+        const goalId = `GOL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+        const milestones = Array.isArray(goalData.milestones)
+            ? goalData.milestones.map((m, idx) => (
+                typeof m === "string"
+                    ? { id: `ms_${idx + 1}`, title: m.trim().slice(0, 140), completed: false }
+                    : { id: m.id || `ms_${idx + 1}`, title: String(m.title || "").trim().slice(0, 140), completed: Boolean(m.completed) }
+            )).filter(m => m.title)
+            : [];
+
+        const goal = {
+            id: goalId,
+            userId,
+            title: String(goalData.title || "").trim().slice(0, 180),
+            category: String(goalData.category || "Personal").trim().slice(0, 50),
+            deadline: String(goalData.deadline || "").trim().slice(0, 20),
+            status: "active",
+            milestones,
+            createdAt: nowIso,
+            updatedAt: nowIso
+        };
+
+        if (isCloudantConnected) {
+            await cloudantUpsertDoc(DB_GOALS, goalId, {
+                GoalId: goal.id,
+                UserId: userId,
+                Title: goal.title,
+                Category: goal.category,
+                Deadline: goal.deadline,
+                Status: goal.status,
+                Milestones: goal.milestones,
+                CreatedAt: goal.createdAt,
+                UpdatedAt: goal.updatedAt
+            });
+        } else {
+            if (!Array.isArray(localDb.goals[userId])) localDb.goals[userId] = [];
+            localDb.goals[userId].unshift(goal);
+            saveLocalData("goals");
+        }
+        return goal;
+    },
+
+    async updateGoal(userId, goalId, updates) {
+        const nowIso = new Date().toISOString();
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_GOALS, goalId);
+            if (!doc || (doc.UserId || doc.userId) !== userId) return null;
+            const next = {
+                GoalId: goalId,
+                UserId: userId,
+                Title: updates.title !== undefined ? String(updates.title).trim().slice(0, 180) : (doc.Title || ""),
+                Category: updates.category !== undefined ? String(updates.category).trim().slice(0, 50) : (doc.Category || "Personal"),
+                Deadline: updates.deadline !== undefined ? String(updates.deadline).trim().slice(0, 20) : (doc.Deadline || ""),
+                Status: updates.status !== undefined ? updates.status : (doc.Status || "active"),
+                Milestones: Array.isArray(updates.milestones) ? updates.milestones : (doc.Milestones || []),
+                CreatedAt: doc.CreatedAt || nowIso,
+                UpdatedAt: nowIso
+            };
+            await cloudantUpsertDoc(DB_GOALS, goalId, next);
+            return {
+                id: next.GoalId,
+                userId: next.UserId,
+                title: next.Title,
+                category: next.Category,
+                deadline: next.Deadline,
+                status: next.Status,
+                milestones: next.Milestones,
+                createdAt: next.CreatedAt,
+                updatedAt: next.UpdatedAt
+            };
+        }
+        const list = Array.isArray(localDb.goals[userId]) ? localDb.goals[userId] : [];
+        const idx = list.findIndex(g => g.id === goalId);
+        if (idx === -1) return null;
+        list[idx] = { ...list[idx], ...updates, updatedAt: nowIso };
+        localDb.goals[userId] = list;
+        saveLocalData("goals");
+        return list[idx];
+    },
+
+    async deleteGoal(userId, goalId) {
+        if (isCloudantConnected) {
+            const doc = await cloudantGetDoc(DB_GOALS, goalId);
+            if (!doc || (doc.UserId || doc.userId) !== userId) return false;
+            const res = await cloudantRequest(`/${DB_GOALS}/${encodeURIComponent(goalId)}?rev=${encodeURIComponent(doc._rev)}`, {
+                method: "DELETE"
+            });
+            return res.ok;
+        }
+        const list = Array.isArray(localDb.goals[userId]) ? localDb.goals[userId] : [];
+        const next = list.filter(g => g.id !== goalId);
+        if (next.length === list.length) return false;
+        localDb.goals[userId] = next;
+        saveLocalData("goals");
+        return true;
+    },
+
+    // =========================================================
+    // TATHASTHU AI MEMORY (User-Specific, Consent-Controlled)
     // =========================================================
     defaultAiMemory(userId) {
         return {
@@ -642,13 +777,14 @@ const dbHelpers = {
             memoryEnabled: true,
             consentGiven: true,
             preferredLanguage: "auto",
-            personalGoals: "",
-            routinePreferences: "",
+            personalGoals: [],
+            routinePreferences: { wakeTime: "", focusStyle: "" },
             assistantSettings: {
                 voiceEnabled: true,
                 autoSpeak: true,
                 wakeWordEnabled: false,
-                morningBriefingEnabled: true
+                morningBriefingEnabled: true,
+                notificationsEnabled: true
             },
             conversationHistory: [],
             updatedAt: new Date().toISOString()
@@ -1176,8 +1312,33 @@ app.delete("/api/users/:userId/tasks/:taskId", requireAuth, asyncHandler(async (
     res.json({ ok: true, deletedTaskId: req.params.taskId });
 }));
 
-// Mount TASHASTU Intelligent Voice & Chat AI Assistant Router
-app.use("/api/tashastu", createTashastuRouter(dbHelpers));
+// Goals CRUD Endpoints (Authenticated & User-Isolated)
+app.get("/api/users/:userId/goals", requireAuth, asyncHandler(async (req, res) => {
+    const goals = await dbHelpers.getGoals(req.auth.userId);
+    res.json({ goals });
+}));
+
+app.post("/api/users/:userId/goals", requireAuth, asyncHandler(async (req, res) => {
+    const title = String(req.body?.title || "").trim();
+    if (!title) {
+        res.status(400).json({ message: "Goal title is required." });
+        return;
+    }
+    const goal = await dbHelpers.createGoal(req.auth.userId, req.body || {});
+    res.status(201).json({ goal });
+}));
+
+app.delete("/api/users/:userId/goals/:goalId", requireAuth, asyncHandler(async (req, res) => {
+    const deleted = await dbHelpers.deleteGoal(req.auth.userId, req.params.goalId);
+    if (!deleted) {
+        res.status(404).json({ message: "Goal not found." });
+        return;
+    }
+    res.json({ ok: true, deletedGoalId: req.params.goalId });
+}));
+
+// Mount TATHASTHU Intelligent Voice & Chat AI Assistant Router
+app.use("/api/tathasthu", createTathasthuRouter(dbHelpers));
 
 app.get("/api/users/:userId", asyncHandler(async (req, res) => {
     const record = await dbHelpers.getUserById(req.params.userId);
