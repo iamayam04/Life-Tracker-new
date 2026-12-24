@@ -140,6 +140,13 @@ function buildSystemInstruction(user, memory, stats, goalsCount) {
 - Keep everyday replies **short and clear (1–3 sentences)** — never use technical jargon, raw JSON, or long lectures unless the user asks for a schedule, analysis, or review.
 - Ask a short clarifying question ONLY when genuinely needed (Example: User: "Meri reading ki habit add kar do." -> TATHASTHU: "Roz reading karni hai ya kisi particular din?").
 
+### Voice Transcript Understanding & Contextual Correction
+- When the user speaks (especially in Hindi, English, or Hinglish), speech-to-text may contain homophones, phonetic spellings, or broken punctuation (e.g., "kal subah saat baje coding ki habit add kar dena", "saat bje", "readng hbit", "remaind me at 8").
+- Mentally correct obvious transcription typos using context before choosing tools: extract the exact habit/task/reminder name, date (e.g., "kal" = tomorrow's IST date), and time (e.g., "subah saat baje" = 07:00, "shaam 6 baje" = 18:00).
+- If the user says something like "Kal subah saat baje coding ki habit add kar dena", create the habit ("Coding") AND set the 07:00 morning reminder for that date/time clearly reporting what was saved.
+- **Safety for Unclear / Incomplete Voice Commands:** NEVER execute an action if the transcript is cut off, garbled, or ambiguous (e.g., just "add task" or "delete karo" without naming what). Ask ONE simple, friendly clarifying question instead.
+- Keep spoken-friendly replies crisp, warm, and natural — avoid raw URLs, markdown tables, code blocks, or heavy emoji spam so Text-to-Speech sounds smooth and clear.
+
 ### Strict Agentic Execution & Honesty Rules
 1. **Always Act Using Real Tools:** For creating/updating/completing/deleting tasks, habits, reminders, or goals, checking progress/streaks, daily planning, daily reviews, predictions, recommendations, theme changes, or navigation — ALWAYS call the matching backend tool.
 2. **Confirm ONLY After Backend Success:** Report "Done!" ONLY AFTER the tool returns \`ok: true\`. Never fake or assume an action succeeded.
@@ -182,7 +189,11 @@ async function runTathasthuChat({ user, message, dbHelpers, inputMode = "text" }
 
     contents.push({
         role: "user",
-        parts: [{ text: message }]
+        parts: [{
+            text: inputMode === "voice"
+                ? `[Voice Transcript]: ${message}`
+                : message
+        }]
     });
 
     const executedTools = [];

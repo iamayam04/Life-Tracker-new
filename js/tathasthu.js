@@ -1,5 +1,6 @@
 /* =========================================================
-   TATHASTHU AI — Intelligent Voice & Chat Companion
+   TATHASTHU AI — Patient Voice Recognition, High-Clarity TTS,
+   Continuous Conversation & Auto-Ducking Music Integration
    "You Speak. It Acts." | Wake Word: "Hey TATHASTHU"
    ========================================================= */
 (function () {
@@ -38,6 +39,9 @@
         error: "Ready"
     };
 
+    const VALID_DURATIONS = [15, 30, 60];
+    const SILENCE_FINALIZE_MS = 4000; // 4 seconds natural pause tolerance (3–5s)
+
     const prefs = (() => {
         try {
             return JSON.parse(localStorage.getItem(PREF_KEY)) || {};
@@ -53,14 +57,32 @@
         muted: Boolean(prefs.muted),
         autoSpeak: prefs.autoSpeak !== false,
         wakeWordEnabled: Boolean(prefs.wakeWordEnabled),
+        continuousMode: Boolean(prefs.continuousMode),
         notificationsEnabled: prefs.notificationsEnabled !== false,
         language: prefs.language || "auto",
+        listenDurationSec: VALID_DURATIONS.includes(Number(prefs.listenDurationSec)) ? Number(prefs.listenDurationSec) : 60,
+        voiceRate: typeof prefs.voiceRate === "number" ? Math.min(1.4, Math.max(0.75, prefs.voiceRate)) : 1.0,
+        voicePitch: typeof prefs.voicePitch === "number" ? Math.min(1.25, Math.max(0.8, prefs.voicePitch)) : 1.02,
+        voiceVolume: typeof prefs.voiceVolume === "number" ? Math.min(1, Math.max(0.1, prefs.voiceVolume)) : 1.0,
         isListening: false,
         isSpeaking: false,
+        isProcessing: false,
         recognition: null,
         wakeRecognition: null,
+        micEnhancementStream: null,
+        accumulatedTranscript: "",
+        latestInterim: "",
+        listenStartedAt: 0,
+        listenMaxTimer: null,
+        listenCountdownInterval: null,
+        silenceTimer: null,
+        manualStopAction: null, // "send" | "edit" | "cancel" | null
+        ttsToken: 0,
+        ttsPauseTimer: null,
+        continuousResumeTimer: null,
         stateTimer: null,
         hasMessages: false,
+        lastAssistantReply: "",
         lastBriefing: null
     };
 
@@ -69,8 +91,13 @@
             muted: state.muted,
             autoSpeak: state.autoSpeak,
             wakeWordEnabled: state.wakeWordEnabled,
+            continuousMode: state.continuousMode,
             notificationsEnabled: state.notificationsEnabled,
-            language: state.language
+            language: state.language,
+            listenDurationSec: state.listenDurationSec,
+            voiceRate: state.voiceRate,
+            voicePitch: state.voicePitch,
+            voiceVolume: state.voiceVolume
         }));
     }
 
@@ -83,18 +110,135 @@
             .replace(/'/g, "&#39;");
     }
 
-    function stripMarkdown(text) {
-        return String(text || "")
-            .replace(/```[\s\S]*?```/g, " ")
-            .replace(/[*_`#~>]/g, "")
-            .replace(/\[(.*?)\]\(.*?\)/g, "$1")
-            .replace(/\s+/g, " ")
-            .trim();
-    }
-
     function resolvePageHref(targetPath) {
         const clean = String(targetPath || "dashboard.html").replace(/^\/+/, "");
         return `${ROUTE_PREFIX}${clean}`;
+    }
+
+    // ==================== MUSIC AUTO-DUCKING BRIDGE ====================
+
+    function duckMusic(reason) {
+        if (window.lifeTrackerMusic && typeof window.lifeTrackerMusic.duckForVoice === "function") {
+            window.lifeTrackerMusic.duckForVoice(reason);
+        }
+    }
+
+    function restoreMusic(reason) {
+        if (window.lifeTrackerMusic && typeof window.lifeTrackerMusic.restoreAfterVoice === "function") {
+            window.lifeTrackerMusic.restoreAfterVoice(reason);
+        }
+    }
+
+    // ==================== SPEECH NORMALIZATION & NATURAL TTS ====================
+
+    const MONTH_NAMES = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    ];
+
+    function normalizeTextForSpeech(raw) {
+        let text = String(raw || "");
+
+        // Remove fenced code blocks and inline markdown formatting
+        text = text.replace(/```[\s\S]*?```/g, " ");
+        text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1");
+        text = text.replace(/https?:\/\/\S+/g, "link");
+        text = text.replace(/[*_`#~>|]/g, " ");
+        text = text.replace(/^\s*[-•●▪◦]\s+/gm, "");
+
+        // Strip emojis & pictographic symbols so TTS never reads "rocket" / "fire" awkwardly
+        try {
+            text = text.replace(/\p{Extended_Pictographic}/gu, " ");
+        } catch {
+            text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ");
+        }
+
+        // Convert ISO dates (2026-12-26) -> "26 December 2026"
+        text = text.replace(/\b(20\d{2})-(\d{2})-(\d{2})\b/g, (_m, y, mo, d) => {
+            const month = MONTH_NAMES[Math.max(0, Math.min(11, Number(mo) - 1))] || mo;
+            return `${Number(d)} ${month} ${y}`;
+        });
+
+        // Convert 24h HH:MM times without AM/PM -> natural 12h spoken times
+        text = text.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b(?!\s*(?:am|pm))/gi, (_m, hh, mm) => {
+            const h24 = Number(hh);
+            const m = Number(mm);
+            const period = h24 >= 12 ? "PM" : "AM";
+            const h12 = (h24 % 12) || 12;
+            return m === 0 ? `${h12} ${period}` : `${h12}:${mm} ${period}`;
+        });
+
+        // Friendly pronunciation tweaks
+        text = text.replace(/\bXP\b/g, "X P");
+        text = text.replace(/\be\.g\./gi, "for example");
+        text = text.replace(/\s+/g, " ").trim();
+        return text;
+    }
+
+    function splitIntoSpeechChunks(cleanText) {
+        if (!cleanText) return [];
+        // Split on English/Hindi sentence terminators while keeping natural clause lengths
+        const sentences = cleanText
+            .split(/(?<=[.!?।])\s+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+
+        const chunks = [];
+        for (const s of sentences) {
+            if (s.length <= 180) {
+                chunks.push(s);
+            } else {
+                const subParts = s.split(/(?<=[,;:])\s+/).map((p) => p.trim()).filter(Boolean);
+                chunks.push(...subParts);
+            }
+        }
+        return chunks;
+    }
+
+    function pickBestVoice(langCode) {
+        if (!SpeechSynthesisApi) return null;
+        const voices = SpeechSynthesisApi.getVoices() || [];
+        if (voices.length === 0) return null;
+
+        const target = langCode.toLowerCase();
+        const shortLang = target.slice(0, 2);
+
+        function scoreVoice(v) {
+            const vl = (v.lang || "").toLowerCase();
+            const vn = (v.name || "").toLowerCase();
+            let score = 0;
+            if (vl === target) score += 45;
+            else if (vl.startsWith(shortLang)) score += 25;
+            else if (shortLang === "en" && vl.startsWith("en")) score += 18;
+            else return -1;
+
+            if (vn.includes("natural") || vn.includes("neural") || vn.includes("online")) score += 30;
+            if (vn.includes("google")) score += 24;
+            if (vn.includes("microsoft") && (vn.includes("neerja") || vn.includes("prabhat") || vn.includes("swara") || vn.includes("madhur") || vn.includes("aria"))) score += 28;
+            if (vn.includes("samantha") || vn.includes("rishi") || vn.includes("lekha")) score += 18;
+            if (!v.localService) score += 6;
+            return score;
+        }
+
+        const ranked = voices
+            .map((v) => ({ v, s: scoreVoice(v) }))
+            .filter((x) => x.s > 0)
+            .sort((a, b) => b.s - a.s);
+
+        return ranked.length > 0 ? ranked[0].v : voices[0];
+    }
+
+    function detectSpeechLang(text) {
+        if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+        if (state.language === "hi") return "hi-IN";
+        if (state.language === "en") return "en-IN";
+        return "en-IN"; // Natural Indian English accent handles Hinglish & English clearly
+    }
+
+    function getRecognitionLang() {
+        if (state.language === "hi") return "hi-IN";
+        if (state.language === "en") return "en-IN";
+        return "en-IN"; // Best accuracy for Hinglish + Indian English + Hindi keywords in Chrome/Edge
     }
 
     const firstName = (currentUser.name || "Friend").trim().split(/\s+/)[0];
@@ -145,6 +289,12 @@
                 </div>
             </header>
 
+            <!-- Continuous Hands-Free Conversation Active Banner -->
+            <div id="tathConvBanner" class="tathasthu-conv-banner">
+                <span>🎙️ Hands-Free Conversation Active</span>
+                <button type="button" id="tathStopConvBtn" class="tathasthu-btn tathasthu-btn-danger" style="padding:4px 10px;font-size:11.5px;">⏹ Stop Conversation</button>
+            </div>
+
             <div id="tathAuthBar" class="tathasthu-auth-bar">
                 <span>Please sign in again to activate TATHASTHU.</span>
                 <a href="${resolvePageHref("login.html")}" class="tathasthu-btn tathasthu-btn-primary">Sign In</a>
@@ -168,18 +318,26 @@
                     </div>
                 </div>
 
-                <!-- Compact Voice Status Strip (Only visible while Listening / Speaking) -->
+                <!-- Live Voice Listening / Speaking Strip -->
                 <div id="tathVoiceBar" class="tathasthu-voice-bar">
-                    <div class="tathasthu-voice-bar-left">
-                        <img id="tathVoiceMascot" class="tathasthu-mascot-img state-idle" src="${MASCOT_SRC}" alt="" style="width:28px;height:28px;">
-                        <span id="tathVoiceBarText" class="tathasthu-voice-bar-text">Listening...</span>
+                    <div class="tathasthu-voice-bar-top">
+                        <div class="tathasthu-voice-bar-left">
+                            <img id="tathVoiceMascot" class="tathasthu-mascot-img state-idle" src="${MASCOT_SRC}" alt="" style="width:28px;height:28px;">
+                            <span id="tathVoiceBarText" class="tathasthu-voice-bar-text">Listening...</span>
+                        </div>
+                        <span id="tathVoiceTimer" class="tathasthu-voice-timer">01:00</span>
                     </div>
-                    <button type="button" id="tathStopVoiceBtn" class="tathasthu-btn tathasthu-btn-danger" style="padding:5px 10px;font-size:11.5px;">⏹ Stop</button>
+                    <div class="tathasthu-voice-actions">
+                        <button type="button" id="tathSendVoiceNowBtn" class="tathasthu-btn tathasthu-btn-primary" style="padding:5px 10px;font-size:11.5px;display:none;">✓ Send Now</button>
+                        <button type="button" id="tathEditVoiceBtn" class="tathasthu-btn" style="padding:5px 10px;font-size:11.5px;display:none;">✎ Stop & Edit</button>
+                        <button type="button" id="tathInterruptBtn" class="tathasthu-btn tathasthu-btn-primary" style="padding:5px 10px;font-size:11.5px;display:none;">🎤 Interrupt & Speak</button>
+                        <button type="button" id="tathStopVoiceBtn" class="tathasthu-btn tathasthu-btn-danger" style="padding:5px 10px;font-size:11.5px;">⏹ Stop</button>
+                    </div>
                 </div>
 
                 <!-- Simple Input Bar: Mic + Input + Send -->
                 <form id="tathComposerForm" class="tathasthu-composer">
-                    <button type="button" id="tathMicBtn" class="tathasthu-mic-btn" title="Speak to TATHASTHU" aria-label="Voice input">🎤</button>
+                    <button type="button" id="tathMicBtn" class="tathasthu-mic-btn" title="Speak to TATHASTHU (up to 60s)" aria-label="Voice input">🎤</button>
                     <input type="text" id="tathInput" class="tathasthu-input" placeholder="Boliye ya type kijiye..." autocomplete="off">
                     <button type="submit" id="tathSendBtn" class="tathasthu-send-btn" title="Send" aria-label="Send message">➤</button>
                 </form>
@@ -191,23 +349,58 @@
                         <button type="button" id="tathCloseSettingsBtn" class="tathasthu-btn" style="padding:5px 10px;">← Back</button>
                     </div>
                     <div class="tathasthu-settings-scroll">
-                        <!-- Morning Briefing -->
+                        <!-- Morning Briefing & Focus Music Shortcut -->
                         <div class="tathasthu-setting-card">
-                            <h5>🌅 Morning Briefing</h5>
+                            <h5>🌅 Morning Briefing & Music</h5>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                <button type="button" id="tathLoadBriefingBtn" class="tathasthu-btn tathasthu-btn-primary">View Today's Briefing</button>
+                                <button type="button" id="tathLoadBriefingBtn" class="tathasthu-btn tathasthu-btn-primary">View Briefing</button>
                                 <button type="button" id="tathSpeakBriefingBtn" class="tathasthu-btn" style="display:none;">🔊 Speak</button>
+                                <button type="button" id="tathReplayLastBtn" class="tathasthu-btn">🔁 Replay Last</button>
+                                <button type="button" id="tathOpenMusicBtn" class="tathasthu-btn">🎵 Focus Music</button>
                             </div>
                             <div id="tathBriefingBox" class="tathasthu-briefing-box"></div>
                         </div>
 
-                        <!-- Voice & Wake Word Preferences -->
+                        <!-- Voice Listening, Continuous Mode & Wake Word -->
                         <div class="tathasthu-setting-card">
-                            <h5>🎤 Voice & Wake Word</h5>
+                            <h5>🎤 Listening & Hands-Free Mode</h5>
+                            <div class="tathasthu-field">
+                                <label for="tathDurationSelect">Max Voice Listening Duration</label>
+                                <select id="tathDurationSelect" class="tathasthu-select">
+                                    <option value="15">15 seconds (Quick commands)</option>
+                                    <option value="30">30 seconds (Standard)</option>
+                                    <option value="60">60 seconds (Long natural speech)</option>
+                                </select>
+                            </div>
+                            <div class="tathasthu-toggle-row">
+                                <div>
+                                    <strong>Continuous Conversation Mode</strong>
+                                    <small>Auto-listen again after TATHASTHU finishes speaking</small>
+                                </div>
+                                <label class="tathasthu-switch">
+                                    <input type="checkbox" id="tathContinuousToggle">
+                                    <span class="tathasthu-slider"></span>
+                                </label>
+                            </div>
+                            <div class="tathasthu-toggle-row">
+                                <div>
+                                    <strong>"Hey TATHASTHU" Wake Word</strong>
+                                    <small id="tathWakeHint">Hands-free activation (Chrome/Edge)</small>
+                                </div>
+                                <label class="tathasthu-switch">
+                                    <input type="checkbox" id="tathWakeWordToggle">
+                                    <span class="tathasthu-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- High-Clarity TTS Speech Output -->
+                        <div class="tathasthu-setting-card">
+                            <h5>🔊 Voice Clarity & Speech Output</h5>
                             <div class="tathasthu-toggle-row">
                                 <div>
                                     <strong>Spoken Replies</strong>
-                                    <small>Speak TATHASTHU answers aloud</small>
+                                    <small>Warm natural voice responses</small>
                                 </div>
                                 <label class="tathasthu-switch">
                                     <input type="checkbox" id="tathAutoSpeakToggle">
@@ -217,20 +410,47 @@
                             <div class="tathasthu-toggle-row">
                                 <div>
                                     <strong>Mute Audio</strong>
-                                    <small>Silence all voice playback</small>
+                                    <small>Silence all spoken playback</small>
                                 </div>
                                 <label class="tathasthu-switch">
                                     <input type="checkbox" id="tathMuteToggle">
                                     <span class="tathasthu-slider"></span>
                                 </label>
                             </div>
+                            <div class="tathasthu-field" style="margin-top:8px;">
+                                <label for="tathRateSlider">Voice Speed</label>
+                                <div class="tathasthu-range-row">
+                                    <input type="range" id="tathRateSlider" min="75" max="140" value="100">
+                                    <span id="tathRateVal" class="tathasthu-range-val">1.00x</span>
+                                </div>
+                            </div>
+                            <div class="tathasthu-field">
+                                <label for="tathPitchSlider">Voice Pitch</label>
+                                <div class="tathasthu-range-row">
+                                    <input type="range" id="tathPitchSlider" min="80" max="125" value="102">
+                                    <span id="tathPitchVal" class="tathasthu-range-val">1.02</span>
+                                </div>
+                            </div>
+                            <div class="tathasthu-field">
+                                <label for="tathVolSlider">Voice Volume</label>
+                                <div class="tathasthu-range-row">
+                                    <input type="range" id="tathVolSlider" min="10" max="100" value="100">
+                                    <span id="tathVolVal" class="tathasthu-range-val">100%</span>
+                                </div>
+                            </div>
+                            <button type="button" id="tathTestVoiceBtn" class="tathasthu-btn" style="margin-top:4px;">🔊 Test Voice Clarity</button>
+                        </div>
+
+                        <!-- Memory, Language & Notifications -->
+                        <div class="tathasthu-setting-card">
+                            <h5>🧠 Memory, Language & Alerts</h5>
                             <div class="tathasthu-toggle-row">
                                 <div>
-                                    <strong>"Hey TATHASTHU" Wake Word</strong>
-                                    <small id="tathWakeHint">Hands-free activation (when supported)</small>
+                                    <strong>Conversation Memory</strong>
+                                    <small id="tathMemoryCount">Remember context & preferences</small>
                                 </div>
                                 <label class="tathasthu-switch">
-                                    <input type="checkbox" id="tathWakeWordToggle">
+                                    <input type="checkbox" id="tathMemoryToggle" checked>
                                     <span class="tathasthu-slider"></span>
                                 </label>
                             </div>
@@ -244,26 +464,11 @@
                                     <span class="tathasthu-slider"></span>
                                 </label>
                             </div>
-                        </div>
-
-                        <!-- Conversation Memory & Language -->
-                        <div class="tathasthu-setting-card">
-                            <h5>🧠 Memory & Language</h5>
-                            <div class="tathasthu-toggle-row">
-                                <div>
-                                    <strong>Conversation Memory</strong>
-                                    <small id="tathMemoryCount">Remember context & preferences</small>
-                                </div>
-                                <label class="tathasthu-switch">
-                                    <input type="checkbox" id="tathMemoryToggle" checked>
-                                    <span class="tathasthu-slider"></span>
-                                </label>
-                            </div>
                             <div class="tathasthu-field" style="margin-top:10px;">
                                 <label for="tathLangSelect">Language Preference</label>
                                 <select id="tathLangSelect" class="tathasthu-select">
                                     <option value="auto">Auto (Hindi / English / Hinglish)</option>
-                                    <option value="hinglish">Hinglish</option>
+                                    <option value="hinglish">Hinglish (Indian English + Hindi)</option>
                                     <option value="en">English</option>
                                     <option value="hi">Hindi (हिंदी)</option>
                                 </select>
@@ -303,6 +508,8 @@
         thinkingDots: document.getElementById("tathThinkingDots"),
         settingsBtn: document.getElementById("tathSettingsBtn"),
         closeBtn: document.getElementById("tathCloseBtn"),
+        convBanner: document.getElementById("tathConvBanner"),
+        stopConvBtn: document.getElementById("tathStopConvBtn"),
         authBar: document.getElementById("tathAuthBar"),
         messages: document.getElementById("tathMessages"),
         welcome: document.getElementById("tathWelcome"),
@@ -310,6 +517,10 @@
         voiceBar: document.getElementById("tathVoiceBar"),
         voiceMascot: document.getElementById("tathVoiceMascot"),
         voiceBarText: document.getElementById("tathVoiceBarText"),
+        voiceTimer: document.getElementById("tathVoiceTimer"),
+        sendVoiceNowBtn: document.getElementById("tathSendVoiceNowBtn"),
+        editVoiceBtn: document.getElementById("tathEditVoiceBtn"),
+        interruptBtn: document.getElementById("tathInterruptBtn"),
         stopVoiceBtn: document.getElementById("tathStopVoiceBtn"),
         form: document.getElementById("tathComposerForm"),
         input: document.getElementById("tathInput"),
@@ -319,9 +530,20 @@
         closeSettingsBtn: document.getElementById("tathCloseSettingsBtn"),
         loadBriefingBtn: document.getElementById("tathLoadBriefingBtn"),
         speakBriefingBtn: document.getElementById("tathSpeakBriefingBtn"),
+        replayLastBtn: document.getElementById("tathReplayLastBtn"),
+        openMusicBtn: document.getElementById("tathOpenMusicBtn"),
         briefingBox: document.getElementById("tathBriefingBox"),
+        durationSelect: document.getElementById("tathDurationSelect"),
+        continuousToggle: document.getElementById("tathContinuousToggle"),
         autoSpeakToggle: document.getElementById("tathAutoSpeakToggle"),
         muteToggle: document.getElementById("tathMuteToggle"),
+        rateSlider: document.getElementById("tathRateSlider"),
+        rateVal: document.getElementById("tathRateVal"),
+        pitchSlider: document.getElementById("tathPitchSlider"),
+        pitchVal: document.getElementById("tathPitchVal"),
+        volSlider: document.getElementById("tathVolSlider"),
+        volVal: document.getElementById("tathVolVal"),
+        testVoiceBtn: document.getElementById("tathTestVoiceBtn"),
         wakeWordToggle: document.getElementById("tathWakeWordToggle"),
         wakeHint: document.getElementById("tathWakeHint"),
         notifToggle: document.getElementById("tathNotifToggle"),
@@ -365,11 +587,15 @@
 
         if (autoResetMs > 0) {
             state.stateTimer = setTimeout(() => {
-                if (!state.isListening && !state.isSpeaking && state.aiState === valid) {
+                if (!state.isListening && !state.isSpeaking && !state.isProcessing && state.aiState === valid) {
                     setMascotState("idle");
                 }
             }, autoResetMs);
         }
+    }
+
+    function updateContinuousBanner() {
+        els.convBanner.classList.toggle("visible", state.continuousMode);
     }
 
     // ==================== DRAGGABLE PEEKING NOTCH ====================
@@ -443,13 +669,10 @@
         els.backdrop.classList.add("open");
         els.notch.classList.add("panel-open");
         checkAuthBar();
-        if (!state.hasMessages) {
-            setMascotState("welcome", 1200);
-        }
+        updateContinuousBanner();
+        if (!state.hasMessages) setMascotState("welcome", 1200);
         toggleSettings(Boolean(openSettings));
-        if (!openSettings) {
-            setTimeout(() => els.input && els.input.focus(), 200);
-        }
+        if (!openSettings) setTimeout(() => els.input && els.input.focus(), 200);
     }
 
     function closePanel(stopAudio = true) {
@@ -460,8 +683,7 @@
         els.notch.classList.remove("panel-open");
         toggleSettings(false);
         if (stopAudio) {
-            stopListening();
-            stopSpeaking();
+            stopConversationSession();
         }
     }
 
@@ -478,169 +700,377 @@
     els.closeBtn.addEventListener("click", () => closePanel(true));
     els.backdrop.addEventListener("click", () => closePanel(false));
 
-    // ==================== SPOKEN RESPONSES (TTS) ====================
+    // ==================== HIGH-CLARITY CHUNKED TTS ====================
 
-    function detectLang(text) {
-        if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
-        if (state.language === "hi") return "hi-IN";
-        return "en-IN";
+    function showSpeakingBar() {
+        els.voiceBar.classList.add("visible");
+        els.voiceBarText.textContent = "Speaking...";
+        els.voiceTimer.style.display = "none";
+        els.sendVoiceNowBtn.style.display = "none";
+        els.editVoiceBtn.style.display = "none";
+        els.interruptBtn.style.display = "inline-flex";
     }
 
-    function speakText(text, force = false) {
+    function hideVoiceBarIfIdle() {
+        if (!state.isListening && !state.isSpeaking) {
+            els.voiceBar.classList.remove("visible");
+        }
+    }
+
+    function speakText(text, force = false, allowContinuousFollowUp = false) {
         if (!SpeechSynthesisApi) return;
         if (state.muted && !force) return;
         if (!state.autoSpeak && !force) return;
 
-        const clean = stripMarkdown(text);
-        if (!clean) return;
+        const normalized = normalizeTextForSpeech(text);
+        const chunks = splitIntoSpeechChunks(normalized);
+        if (chunks.length === 0) return;
 
+        // Strictly stop any active microphone before speaking so TATHASTHU NEVER hears itself!
+        if (state.isListening) stopListening("cancel");
         stopSpeaking(false);
         pauseWakeWord();
+        duckMusic("speaking");
 
-        const utter = new SpeechSynthesisUtterance(clean);
-        const lang = detectLang(clean);
-        utter.lang = lang;
-        utter.rate = 1.02;
+        const myToken = ++state.ttsToken;
+        const lang = detectSpeechLang(normalized);
+        const bestVoice = pickBestVoice(lang);
 
-        const voices = SpeechSynthesisApi.getVoices();
-        const match = voices.find((v) => v.lang.toLowerCase() === lang.toLowerCase())
-            || voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2)))
-            || voices[0];
-        if (match) utter.voice = match;
+        state.isSpeaking = true;
+        showSpeakingBar();
+        setMascotState("speaking");
 
-        utter.onstart = () => {
-            state.isSpeaking = true;
-            els.voiceBar.classList.add("visible");
-            els.voiceBarText.textContent = "Speaking...";
-            setMascotState("speaking");
-        };
-        utter.onend = () => {
-            state.isSpeaking = false;
-            if (!state.isListening) els.voiceBar.classList.remove("visible");
-            setMascotState("idle");
-            maybeStartWakeWord();
-        };
-        utter.onerror = () => {
-            state.isSpeaking = false;
-            if (!state.isListening) els.voiceBar.classList.remove("visible");
-            setMascotState("idle");
-            maybeStartWakeWord();
-        };
+        let idx = 0;
 
-        try {
-            SpeechSynthesisApi.speak(utter);
-        } catch {}
+        function speakNextChunk() {
+            if (myToken !== state.ttsToken) return;
+            if (idx >= chunks.length) {
+                state.isSpeaking = false;
+                hideVoiceBarIfIdle();
+                setMascotState("idle");
+
+                if (allowContinuousFollowUp && state.continuousMode && state.isOpen && SpeechRecognitionCtor) {
+                    // Brief 550ms echo guard before resuming continuous listening
+                    clearTimeout(state.continuousResumeTimer);
+                    state.continuousResumeTimer = setTimeout(() => {
+                        if (state.continuousMode && state.isOpen && !state.isSpeaking && !state.isProcessing) {
+                            startListening();
+                        } else {
+                            restoreMusic("speaking");
+                        }
+                    }, 550);
+                } else {
+                    restoreMusic("speaking");
+                    maybeStartWakeWord();
+                }
+                return;
+            }
+
+            const utter = new SpeechSynthesisUtterance(chunks[idx]);
+            utter.lang = lang;
+            if (bestVoice) utter.voice = bestVoice;
+            utter.rate = state.voiceRate;
+            utter.pitch = state.voicePitch;
+            utter.volume = state.voiceVolume;
+
+            utter.onend = () => {
+                if (myToken !== state.ttsToken) return;
+                idx++;
+                if (idx < chunks.length) {
+                    // Natural 220ms micro-pause between sentences/clauses
+                    state.ttsPauseTimer = setTimeout(speakNextChunk, 220);
+                } else {
+                    speakNextChunk();
+                }
+            };
+
+            utter.onerror = () => {
+                if (myToken !== state.ttsToken) return;
+                state.isSpeaking = false;
+                hideVoiceBarIfIdle();
+                setMascotState("idle");
+                restoreMusic("speaking");
+                maybeStartWakeWord();
+            };
+
+            try {
+                SpeechSynthesisApi.speak(utter);
+            } catch {
+                state.isSpeaking = false;
+                hideVoiceBarIfIdle();
+                restoreMusic("speaking");
+            }
+        }
+
+        speakNextChunk();
     }
 
     function stopSpeaking(reset = true) {
+        state.ttsToken++;
+        clearTimeout(state.ttsPauseTimer);
+        clearTimeout(state.continuousResumeTimer);
         if (SpeechSynthesisApi) {
             try { SpeechSynthesisApi.cancel(); } catch {}
         }
         state.isSpeaking = false;
-        if (!state.isListening) els.voiceBar.classList.remove("visible");
-        if (reset && state.aiState === "speaking") {
-            setMascotState("idle");
+        hideVoiceBarIfIdle();
+        if (reset) {
+            restoreMusic("speaking");
+            if (state.aiState === "speaking") setMascotState("idle");
             maybeStartWakeWord();
         }
     }
 
-    // ==================== VOICE RECOGNITION (STT) ====================
+    // ==================== PATIENT VOICE LISTENING (15s / 30s / 60s) ====================
 
-    function stopListening() {
-        if (state.recognition) {
-            try { state.recognition.stop(); } catch {}
-            state.recognition = null;
+    function clearListenTimers() {
+        clearTimeout(state.listenMaxTimer);
+        clearTimeout(state.silenceTimer);
+        clearInterval(state.listenCountdownInterval);
+        state.listenMaxTimer = null;
+        state.silenceTimer = null;
+        state.listenCountdownInterval = null;
+    }
+
+    function releaseMicEnhancement() {
+        if (state.micEnhancementStream) {
+            state.micEnhancementStream.getTracks().forEach((t) => t.stop());
+            state.micEnhancementStream = null;
         }
+    }
+
+    async function primeNoiseSuppression() {
+        // Request browser echoCancellation & noiseSuppression where supported, then release cleanly
+        try {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
+                }
+            });
+            state.micEnhancementStream = stream;
+        } catch {
+            // Fall back cleanly if browser holds exclusive mic access for SpeechRecognition
+        }
+    }
+
+    function formatCountdown(sec) {
+        const s = Math.max(0, Math.ceil(sec));
+        const mm = String(Math.floor(s / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        return `${mm}:${ss}`;
+    }
+
+    function updateListeningBarUI() {
+        const combined = `${state.accumulatedTranscript} ${state.latestInterim}`.trim();
+        els.voiceBar.classList.add("visible");
+        els.voiceTimer.style.display = "inline-block";
+        els.sendVoiceNowBtn.style.display = "inline-flex";
+        els.editVoiceBtn.style.display = "inline-flex";
+        els.interruptBtn.style.display = "none";
+        els.voiceBarText.textContent = combined ? `"${combined}"` : "Listening... (natural pauses allowed)";
+        if (combined) els.input.value = combined;
+    }
+
+    function resetSilenceFinalizer() {
+        clearTimeout(state.silenceTimer);
+        state.silenceTimer = setTimeout(() => {
+            if (!state.isListening) return;
+            const combined = `${state.accumulatedTranscript} ${state.latestInterim}`.trim();
+            if (combined) {
+                stopListening("send");
+            }
+        }, SILENCE_FINALIZE_MS);
+    }
+
+    function stopListening(action = "cancel") {
+        state.manualStopAction = action;
+        clearListenTimers();
+        clearTimeout(state.continuousResumeTimer);
+
+        const rec = state.recognition;
+        state.recognition = null;
+        const wasListening = state.isListening;
         state.isListening = false;
         els.micBtn.classList.remove("listening");
-        if (!state.isSpeaking) els.voiceBar.classList.remove("visible");
+        releaseMicEnhancement();
+
+        if (rec) {
+            try { rec.onend = null; rec.onerror = null; rec.stop(); } catch {}
+        }
+
+        const finalCombined = `${state.accumulatedTranscript} ${state.latestInterim}`.trim() || els.input.value.trim();
+        state.accumulatedTranscript = "";
+        state.latestInterim = "";
+        hideVoiceBarIfIdle();
+
+        if (action === "send" && wasListening && finalCombined) {
+            els.input.value = "";
+            sendMessage(finalCombined, true);
+            return;
+        }
+
+        if (action === "edit" && finalCombined) {
+            els.input.value = finalCombined;
+            els.input.focus();
+            setMascotState("idle");
+            restoreMusic("listening");
+            return;
+        }
+
         if (state.aiState === "listening") setMascotState("idle");
+        restoreMusic("listening");
         maybeStartWakeWord();
     }
 
-    function startListening() {
-        if (!SpeechRecognitionCtor) {
-            setMascotState("error", 2500);
-            addMessage("assistant", "Is browser mein voice input supported nahi hai. Aap neeche type karke baat kar sakte ho!", { isError: true });
-            return;
-        }
-        if (state.isListening) {
-            stopListening();
-            return;
-        }
-
-        stopSpeaking(false);
-        pauseWakeWord();
+    function launchSpeechInstance() {
+        if (!state.isListening || !SpeechRecognitionCtor) return;
 
         const rec = new SpeechRecognitionCtor();
-        rec.lang = state.language === "hi" ? "hi-IN" : "en-IN";
+        rec.lang = getRecognitionLang();
+        rec.continuous = true;
         rec.interimResults = true;
-        rec.continuous = false;
-
-        let finalText = "";
+        rec.maxAlternatives = 1;
         state.recognition = rec;
-        state.isListening = true;
-        els.micBtn.classList.add("listening");
-        els.voiceBar.classList.add("visible");
-        els.voiceBarText.textContent = "Listening...";
-        setMascotState("listening");
 
         rec.onresult = (event) => {
-            let interim = "";
+            if (!state.isListening) return;
+            let newFinal = "";
+            let newInterim = "";
             for (let i = event.resultIndex; i < event.results.length; i++) {
-                const t = event.results[i][0].transcript;
-                if (event.results[i].isFinal) finalText += t;
-                else interim += t;
+                const seg = event.results[i][0].transcript;
+                if (event.results[i].isFinal) newFinal += seg;
+                else newInterim += seg;
             }
-            const preview = (finalText || interim).trim();
-            if (preview) {
-                els.input.value = preview;
-                els.voiceBarText.textContent = `"${preview}"`;
+            if (newFinal.trim()) {
+                state.accumulatedTranscript = `${state.accumulatedTranscript} ${newFinal.trim()}`.trim();
             }
+            state.latestInterim = newInterim.trim();
+            updateListeningBarUI();
+            resetSilenceFinalizer(); // Allow 4 seconds of silence after each phrase!
         };
 
         rec.onerror = (event) => {
             const code = event.error || "";
-            stopListening();
             if (code === "not-allowed" || code === "service-not-allowed") {
+                state.continuousMode = false;
+                els.continuousToggle.checked = false;
+                updateContinuousBanner();
+                savePrefs();
+                stopListening("cancel");
                 setMascotState("error", 3000);
                 addMessage("assistant", "Mic permission nahi mili. Browser settings mein mic allow karo ya neeche type karke bolo!", { isError: true });
-            } else if (code !== "no-speech") {
-                setMascotState("error", 2500);
-                addMessage("assistant", "Aawaz clear nahi aayi. Dobara mic tap karo ya type kar do.", { isError: true });
+            } else if (code === "audio-capture") {
+                stopListening("cancel");
+                setMascotState("error", 2800);
+                addMessage("assistant", "Microphone detect nahi hua. Aap neeche type karke baat kar sakte ho.", { isError: true });
+            } else if (code === "no-speech") {
+                // Patiently keep listening until max duration unless user already spoke
+                if (state.accumulatedTranscript.trim()) {
+                    resetSilenceFinalizer();
+                }
+            } else if (code === "network") {
+                stopListening("cancel");
+                setMascotState("error", 2800);
+                addMessage("assistant", "Abhi voice connection mein thodi problem hai. Please dobara try karo ya type karo.", { isError: true });
             }
         };
 
         rec.onend = () => {
-            const spoken = finalText.trim() || els.input.value.trim();
-            const wasListening = state.isListening;
             state.recognition = null;
-            state.isListening = false;
-            els.micBtn.classList.remove("listening");
-            if (!state.isSpeaking) els.voiceBar.classList.remove("visible");
+            if (!state.isListening) return;
 
-            if (wasListening && spoken) {
-                els.input.value = "";
-                sendMessage(spoken, true);
-            } else if (state.aiState === "listening") {
-                setMascotState("idle");
-                maybeStartWakeWord();
+            // Graceful auto-restart on unexpected Chrome SpeechRecognition interruption while within max duration!
+            const elapsedSec = (Date.now() - state.listenStartedAt) / 1000;
+            if (elapsedSec < state.listenDurationSec - 1) {
+                setTimeout(() => {
+                    if (state.isListening) launchSpeechInstance();
+                }, 150);
+            } else {
+                const hasText = Boolean(`${state.accumulatedTranscript} ${state.latestInterim}`.trim());
+                stopListening(hasText ? "send" : "cancel");
             }
         };
 
         try {
             rec.start();
         } catch {
-            stopListening();
+            stopListening("cancel");
             setMascotState("error", 2500);
         }
     }
 
-    els.micBtn.addEventListener("click", startListening);
-    els.stopVoiceBtn.addEventListener("click", () => {
-        stopListening();
+    async function startListening() {
+        if (!SpeechRecognitionCtor) {
+            setMascotState("error", 2500);
+            addMessage("assistant", "Is browser mein voice input supported nahi hai. Chrome/Edge use karein ya neeche type karke baat karein!", { isError: true });
+            return;
+        }
+
+        // Barge-in: if TATHASTHU is speaking, tapping mic interrupts AI speech immediately!
+        if (state.isSpeaking) {
+            stopSpeaking(false);
+        }
+
+        if (state.isListening) {
+            const hasText = Boolean(`${state.accumulatedTranscript} ${state.latestInterim}`.trim());
+            stopListening(hasText ? "send" : "cancel");
+            return;
+        }
+
+        pauseWakeWord();
+        duckMusic("listening");
+
+        state.isListening = true;
+        state.manualStopAction = null;
+        state.accumulatedTranscript = "";
+        state.latestInterim = "";
+        state.listenStartedAt = Date.now();
+        els.micBtn.classList.add("listening");
+        setMascotState("listening");
+        els.voiceTimer.textContent = formatCountdown(state.listenDurationSec);
+        updateListeningBarUI();
+
+        await primeNoiseSuppression();
+        if (!state.isListening) return;
+
+        // Countdown & Max Listening Duration (15s / 30s / 60s)
+        state.listenCountdownInterval = setInterval(() => {
+            if (!state.isListening) return;
+            const remaining = state.listenDurationSec - (Date.now() - state.listenStartedAt) / 1000;
+            els.voiceTimer.textContent = formatCountdown(remaining);
+        }, 500);
+
+        state.listenMaxTimer = setTimeout(() => {
+            if (!state.isListening) return;
+            const hasText = Boolean(`${state.accumulatedTranscript} ${state.latestInterim}`.trim());
+            stopListening(hasText ? "send" : "cancel");
+        }, state.listenDurationSec * 1000);
+
+        launchSpeechInstance();
+    }
+
+    function stopConversationSession() {
+        state.continuousMode = false;
+        els.continuousToggle.checked = false;
+        updateContinuousBanner();
+        savePrefs();
+        stopListening("cancel");
         stopSpeaking(true);
+        restoreMusic();
+    }
+
+    els.micBtn.addEventListener("click", startListening);
+    els.sendVoiceNowBtn.addEventListener("click", () => stopListening("send"));
+    els.editVoiceBtn.addEventListener("click", () => stopListening("edit"));
+    els.interruptBtn.addEventListener("click", () => startListening());
+    els.stopVoiceBtn.addEventListener("click", () => {
+        if (state.isListening) stopListening("cancel");
+        if (state.isSpeaking) stopSpeaking(true);
     });
+    els.stopConvBtn.addEventListener("click", stopConversationSession);
 
     // ==================== WAKE WORD ("Hey TATHASTHU") ====================
 
@@ -652,7 +1082,7 @@
     }
 
     function maybeStartWakeWord() {
-        if (!state.wakeWordEnabled || !SpeechRecognitionCtor || state.isListening || state.isSpeaking) return;
+        if (!state.wakeWordEnabled || !SpeechRecognitionCtor || state.isListening || state.isSpeaking || state.isProcessing) return;
         if (state.wakeRecognition) return;
         try {
             const wake = new SpeechRecognitionCtor();
@@ -668,7 +1098,7 @@
                         pauseWakeWord();
                         openPanel(false);
                         const rest = (match[1] || "").trim();
-                        if (rest.length > 2 && event.results[i].isFinal) {
+                        if (rest.length > 3 && event.results[i].isFinal) {
                             sendMessage(rest, true);
                         } else {
                             startListening();
@@ -689,7 +1119,7 @@
 
             wake.onend = () => {
                 state.wakeRecognition = null;
-                if (state.wakeWordEnabled && !state.isListening && !state.isSpeaking) {
+                if (state.wakeWordEnabled && !state.isListening && !state.isSpeaking && !state.isProcessing) {
                     setTimeout(maybeStartWakeWord, 700);
                 }
             };
@@ -772,7 +1202,7 @@
             speakBtn.type = "button";
             speakBtn.className = "tathasthu-inline-action";
             speakBtn.textContent = "🔊 Listen";
-            speakBtn.addEventListener("click", () => speakText(text, true));
+            speakBtn.addEventListener("click", () => speakText(text, true, false));
             meta.appendChild(speakBtn);
         }
         col.appendChild(meta);
@@ -807,7 +1237,7 @@
                 card.innerHTML = `<div class="tathasthu-confirm-summary">✅ ${escapeHtml(res.message || "Done!")}</div>`;
                 await applyClientActions(res.clientActions || []);
                 setMascotState("success", 2400);
-                if (res.message) speakText(res.message);
+                if (res.message) speakText(res.message, false, false);
             } catch {
                 card.innerHTML = `<div class="tathasthu-confirm-summary">Abhi connection mein thodi problem hai. Please dobara try karo.</div>`;
                 setMascotState("error", 2800);
@@ -901,13 +1331,16 @@
         if (!checkAuthBar()) {
             addMessage("assistant", "Please ek baar dobara Sign In karein taaki TATHASTHU aapke account se securely connect ho sake.", { isError: true });
             setMascotState("error", 3000);
+            restoreMusic();
             return;
         }
 
         if (!isRetry) addMessage("user", message);
         showTyping();
+        state.isProcessing = true;
         els.sendBtn.disabled = true;
         setMascotState("thinking");
+        if (fromVoice) duckMusic("thinking");
 
         try {
             const response = await window.lifeTrackerApi.tathasthuChat({
@@ -917,6 +1350,7 @@
             });
 
             removeTyping();
+            state.isProcessing = false;
             els.sendBtn.disabled = false;
 
             const hasTools = Array.isArray(response.executedTools) && response.executedTools.length > 0;
@@ -925,27 +1359,40 @@
                 await applyClientActions(response.clientActions || []);
             }
 
+            const replyText = response.reply || "Done!";
+            state.lastAssistantReply = replyText;
+
             const hasSuccessTools = hasTools && response.executedTools.some((t) => t.ok && !t.requiresConfirmation);
-            addMessage("assistant", response.reply || "Done!", {
+            addMessage("assistant", replyText, {
                 executedTools: response.executedTools || [],
                 pendingConfirmations: response.pendingConfirmations || [],
                 isSuccess: hasSuccessTools
             });
 
-            if (hasSuccessTools) {
-                setMascotState("success", 2200);
+            const shouldSpeak = Boolean(replyText && !state.muted && (state.autoSpeak || fromVoice || state.continuousMode));
+            if (shouldSpeak) {
+                restoreMusic("listening");
+                restoreMusic("thinking");
+                speakText(replyText, (fromVoice || state.continuousMode) && !state.muted, fromVoice || state.continuousMode);
             } else {
-                setMascotState("idle");
-            }
-
-            if (response.reply && !state.muted && (state.autoSpeak || fromVoice)) {
-                speakText(response.reply, fromVoice && !state.muted);
+                setMascotState(hasSuccessTools ? "success" : "idle", hasSuccessTools ? 2200 : 0);
+                restoreMusic("listening");
+                restoreMusic("thinking");
+                if (state.continuousMode && fromVoice && state.isOpen) {
+                    setTimeout(() => {
+                        if (state.continuousMode && state.isOpen && !state.isSpeaking && !state.isProcessing) {
+                            startListening();
+                        }
+                    }, 550);
+                }
             }
         } catch (err) {
             removeTyping();
+            state.isProcessing = false;
             els.sendBtn.disabled = false;
+            restoreMusic("listening");
+            restoreMusic("thinking");
 
-            // NEVER display raw JSON, HTTP codes, or stack traces to users
             const friendly = (err && err.status === 401)
                 ? "Aapka session expire ho gaya hai. Please dobara Sign In karein."
                 : "Abhi connection mein thodi problem hai. Please dobara try karo.";
@@ -966,7 +1413,6 @@
         sendMessage(text, false);
     });
 
-    // 4 Quick Action Buttons on Welcome Screen
     root.querySelectorAll(".tathasthu-quick-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
             const prompt = btn.dataset.quick;
@@ -974,16 +1420,39 @@
         });
     });
 
-    // ==================== SETTINGS & MORNING BRIEFING ====================
+    // ==================== SETTINGS & VOICE CONTROLS ====================
 
+    els.durationSelect.value = String(state.listenDurationSec);
+    els.continuousToggle.checked = state.continuousMode;
     els.autoSpeakToggle.checked = state.autoSpeak;
     els.muteToggle.checked = state.muted;
     els.wakeWordToggle.checked = state.wakeWordEnabled;
     els.notifToggle.checked = state.notificationsEnabled;
+    els.rateSlider.value = String(Math.round(state.voiceRate * 100));
+    els.rateVal.textContent = `${state.voiceRate.toFixed(2)}x`;
+    els.pitchSlider.value = String(Math.round(state.voicePitch * 100));
+    els.pitchVal.textContent = state.voicePitch.toFixed(2);
+    els.volSlider.value = String(Math.round(state.voiceVolume * 100));
+    els.volVal.textContent = `${Math.round(state.voiceVolume * 100)}%`;
+
     if (!SpeechRecognitionCtor) {
         els.wakeWordToggle.disabled = true;
+        els.continuousToggle.disabled = true;
         els.wakeHint.textContent = "Not supported in this browser";
     }
+
+    els.durationSelect.addEventListener("change", () => {
+        state.listenDurationSec = VALID_DURATIONS.includes(Number(els.durationSelect.value))
+            ? Number(els.durationSelect.value)
+            : 60;
+        savePrefs();
+    });
+
+    els.continuousToggle.addEventListener("change", () => {
+        state.continuousMode = els.continuousToggle.checked;
+        updateContinuousBanner();
+        savePrefs();
+    });
 
     els.autoSpeakToggle.addEventListener("change", () => {
         state.autoSpeak = els.autoSpeakToggle.checked;
@@ -994,6 +1463,43 @@
         state.muted = els.muteToggle.checked;
         if (state.muted) stopSpeaking();
         savePrefs();
+    });
+
+    els.rateSlider.addEventListener("input", () => {
+        state.voiceRate = Number(els.rateSlider.value) / 100;
+        els.rateVal.textContent = `${state.voiceRate.toFixed(2)}x`;
+        savePrefs();
+    });
+
+    els.pitchSlider.addEventListener("input", () => {
+        state.voicePitch = Number(els.pitchSlider.value) / 100;
+        els.pitchVal.textContent = state.voicePitch.toFixed(2);
+        savePrefs();
+    });
+
+    els.volSlider.addEventListener("input", () => {
+        state.voiceVolume = Number(els.volSlider.value) / 100;
+        els.volVal.textContent = `${Math.round(state.voiceVolume * 100)}%`;
+        savePrefs();
+    });
+
+    els.testVoiceBtn.addEventListener("click", () => {
+        speakText(`Namaste ${firstName}! Main TATHASTHU hoon. You Speak, It Acts.`, true, false);
+    });
+
+    els.replayLastBtn.addEventListener("click", () => {
+        if (state.lastAssistantReply) {
+            speakText(state.lastAssistantReply, true, false);
+        } else {
+            speakText(`Hey ${firstName}! Aaj kya karna hai?`, true, false);
+        }
+    });
+
+    els.openMusicBtn.addEventListener("click", () => {
+        if (window.lifeTrackerMusic) {
+            toggleSettings(false);
+            window.lifeTrackerMusic.openPanel(true);
+        }
     });
 
     els.wakeWordToggle.addEventListener("change", () => {
@@ -1059,12 +1565,12 @@
         if (!confirm("Clear TATHASTHU conversation history and memory?")) return;
         try {
             await window.lifeTrackerApi.tathasthuClearMemory();
-            // Reset chat messages back to Welcome screen
             Array.from(els.messages.children).forEach((child) => {
                 if (child.id !== "tathWelcome") child.remove();
             });
             if (els.welcome) els.welcome.style.display = "flex";
             state.hasMessages = false;
+            state.lastAssistantReply = "";
             els.settingsFeedback.textContent = "Conversation cleared!";
             await loadMemorySettings();
         } catch {
@@ -1093,15 +1599,14 @@
 
     els.speakBriefingBtn.addEventListener("click", () => {
         if (state.lastBriefing) {
-            speakText(`${state.lastBriefing.greeting}. ${state.lastBriefing.summary}`, true);
+            speakText(`${state.lastBriefing.greeting}. ${state.lastBriefing.summary}`, true, false);
         }
     });
 
     // ==================== INITIALIZE ====================
 
-    if (state.wakeWordEnabled) {
-        maybeStartWakeWord();
-    }
+    updateContinuousBanner();
+    if (state.wakeWordEnabled) maybeStartWakeWord();
 
     window.tathasthuAssistant = {
         open: openPanel,
@@ -1109,6 +1614,10 @@
         setState: setMascotState,
         sendMessage,
         speak: speakText,
-        stopSpeaking
+        stopSpeaking,
+        startListening,
+        stopListening,
+        stopConversation: stopConversationSession,
+        normalizeTextForSpeech
     };
 })();
