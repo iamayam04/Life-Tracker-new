@@ -225,47 +225,49 @@ function fromSsmsUserDoc(doc) {
     };
 }
 
-// Convert internal user object into exact SSMS dbo.Users table columns
+// Convert internal user object into clean, simplified Cloudant User columns
 function toSsmsUserDoc(u) {
     const nowIso = new Date().toISOString();
     let photo = u.profilePhoto ?? u.ProfilePhoto ?? "";
     if (photo.length > 500000) photo = "";
-    return {
-        UserId: u.userId || u.UserId,
+    const doc = {
+        Age: u.age === "" || u.age === undefined || u.age === null ? "-" : u.age,
+        Coins: Number(u.coins ?? u.Coins ?? 0),
         Name: u.name ?? u.Name ?? "",
-        Email: u.email ?? u.Email ?? "",
         Phone: u.phone ?? u.Phone ?? "",
+        Rank: u.rank || u.Rank || "Beginner",
+        Streak: Number(u.streak ?? u.Streak ?? 0),
+        Theme: u.theme || u.Theme || "royal-purple",
+        UserId: u.userId || u.UserId,
+        XP: Number(u.xp ?? u.XP ?? 0),
         PasswordHash: u.passwordHash ?? u.PasswordHash ?? "",
         PasswordSalt: u.passwordSalt ?? u.PasswordSalt ?? "",
-        Age: u.age === "" || u.age === undefined ? null : u.age,
-        XP: Number(u.xp ?? u.XP ?? 0),
-        Coins: Number(u.coins ?? u.Coins ?? 0),
-        Streak: Number(u.streak ?? u.Streak ?? 0),
-        Rank: u.rank || u.Rank || "Beginner",
-        Theme: u.theme || u.Theme || "royal-purple",
-        ProfilePhoto: photo,
-        ResetOtp: u.resetOtp ?? u.ResetOtp ?? null,
-        ResetOtpExpiresAt: u.resetOtpExpiresAt ?? u.ResetOtpExpiresAt ?? null,
-        CreatedAt: u.createdAt || u.CreatedAt || nowIso,
+        JoinedAt: u.createdAt || u.JoinedAt || u.CreatedAt || nowIso,
         UpdatedAt: nowIso
     };
+    if (u.email || u.Email) doc.Email = u.email ?? u.Email;
+    if (photo) doc.ProfilePhoto = photo;
+    if (u.resetOtp ?? u.ResetOtp) doc.ResetOtp = u.resetOtp ?? u.ResetOtp;
+    if (u.resetOtpExpiresAt ?? u.ResetOtpExpiresAt) doc.ResetOtpExpiresAt = u.resetOtpExpiresAt ?? u.ResetOtpExpiresAt;
+    return doc;
 }
 
 function fromSsmsHabitDoc(doc) {
     if (!doc) return null;
+    const wd = doc.WeekDays || doc.days || null;
     return {
         id: String(doc.HabitId || doc.id || doc._id),
         userId: doc.UserId || doc.userId || "",
         userName: doc.UserName || doc.userName || "",
-        name: doc.Name || doc.name || "",
+        name: doc.HabitName || doc.Name || doc.name || "",
         days: {
-            Mon: Boolean(doc.days ? doc.days.Mon : doc.Mon),
-            Tue: Boolean(doc.days ? doc.days.Tue : doc.Tue),
-            Wed: Boolean(doc.days ? doc.days.Wed : doc.Wed),
-            Thu: Boolean(doc.days ? doc.days.Thu : doc.Thu),
-            Fri: Boolean(doc.days ? doc.days.Fri : doc.Fri),
-            Sat: Boolean(doc.days ? doc.days.Sat : doc.Sat),
-            Sun: Boolean(doc.days ? doc.days.Sun : doc.Sun)
+            Mon: Boolean(wd ? wd.Mon : doc.Mon),
+            Tue: Boolean(wd ? wd.Tue : doc.Tue),
+            Wed: Boolean(wd ? wd.Wed : doc.Wed),
+            Thu: Boolean(wd ? wd.Thu : doc.Thu),
+            Fri: Boolean(wd ? wd.Fri : doc.Fri),
+            Sat: Boolean(wd ? wd.Sat : doc.Sat),
+            Sun: Boolean(wd ? wd.Sun : doc.Sun)
         },
         createdAt: doc.CreatedAt || doc.createdAt || "",
         updatedAt: doc.UpdatedAt || doc.updatedAt || ""
@@ -278,8 +280,9 @@ function fromSsmsReminderDoc(doc) {
         id: String(doc.ReminderId || doc.id || doc._id),
         userId: doc.UserId || doc.userId || "",
         userName: doc.UserName || doc.userName || "",
-        text: doc.Text || doc.text || "",
+        text: doc.ReminderName || doc.Text || doc.text || "",
         time: doc.Time || doc.time || "",
+        recurrence: doc.Schedule || doc.recurrence || "daily",
         createdAt: doc.CreatedAt || doc.createdAt || "",
         updatedAt: doc.UpdatedAt || doc.updatedAt || ""
     };
@@ -408,25 +411,29 @@ const dbHelpers = {
                 }
             }
 
-            // Upsert each habit row using exact SSMS dbo.Habits columns
+            // Upsert each habit row with clean simplified Cloudant columns (CompletedDays, HabitName, Progress, UserId, UserName)
             for (const habit of habitsList) {
                 const habitId = String(habit.id);
-                const ssmsHabitRow = {
-                    HabitId: habitId,
-                    UserId: userId,
-                    UserName: userName,
-                    Name: habit.name,
+                const weekDays = {
                     Mon: Boolean(habit.days?.Mon),
                     Tue: Boolean(habit.days?.Tue),
                     Wed: Boolean(habit.days?.Wed),
                     Thu: Boolean(habit.days?.Thu),
                     Fri: Boolean(habit.days?.Fri),
                     Sat: Boolean(habit.days?.Sat),
-                    Sun: Boolean(habit.days?.Sun),
-                    CreatedAt: nowIso,
-                    UpdatedAt: nowIso
+                    Sun: Boolean(habit.days?.Sun)
                 };
-                await cloudantUpsertDoc(DB_HABITS, habitId, ssmsHabitRow);
+                const doneList = dayColumns.filter((d) => weekDays[d]);
+                const pct = `${Math.round((doneList.length / 7) * 100)}%`;
+                const simplifiedHabitRow = {
+                    CompletedDays: doneList.length > 0 ? doneList.join(", ") : "None",
+                    HabitName: habit.name,
+                    Progress: pct,
+                    UserId: userId,
+                    UserName: userName,
+                    WeekDays: weekDays
+                };
+                await cloudantUpsertDoc(DB_HABITS, habitId, simplifiedHabitRow);
             }
         } else {
             localDb.habits[userId] = habitsList.map(h => ({
@@ -475,19 +482,17 @@ const dbHelpers = {
                 }
             }
 
-            // Upsert each reminder row using exact SSMS dbo.Reminders columns
+            // Upsert each reminder row with clean simplified Cloudant columns (ReminderName, Schedule, Time, UserId, UserName)
             for (const reminder of remindersList) {
                 const reminderId = String(reminder.id);
-                const ssmsReminderRow = {
-                    ReminderId: reminderId,
-                    UserId: userId,
-                    UserName: userName,
-                    Text: reminder.text,
+                const simplifiedReminderRow = {
+                    ReminderName: reminder.text,
+                    Schedule: reminder.recurrence || "daily",
                     Time: reminder.time,
-                    CreatedAt: nowIso,
-                    UpdatedAt: nowIso
+                    UserId: userId,
+                    UserName: userName
                 };
-                await cloudantUpsertDoc(DB_REMINDERS, reminderId, ssmsReminderRow);
+                await cloudantUpsertDoc(DB_REMINDERS, reminderId, simplifiedReminderRow);
             }
         } else {
             localDb.reminders[userId] = remindersList.map(r => ({
@@ -500,7 +505,7 @@ const dbHelpers = {
     },
 
     // =========================================================
-    // TASKS CRUD (IBM Cloudant + Local Fallback, User-Isolated)
+    // TASKS CRUD (IBM Cloudant + Local Fallback, Simplified Columns)
     // =========================================================
     async getTasks(userId) {
         if (isCloudantConnected) {
@@ -510,10 +515,11 @@ const dbHelpers = {
                 .map(doc => ({
                     id: String(doc.TaskId || doc.id || doc._id),
                     userId: doc.UserId || doc.userId,
-                    title: doc.Title || doc.title || "",
+                    userName: doc.UserName || doc.userName || "",
+                    title: doc.TaskName || doc.Title || doc.title || "",
                     description: doc.Description || doc.description || "",
                     priority: doc.Priority || doc.priority || "medium",
-                    dueDate: doc.DueDate || doc.dueDate || "",
+                    dueDate: (doc.DueDate && doc.DueDate !== "-") ? doc.DueDate : (doc.dueDate || ""),
                     dueTime: doc.DueTime || doc.dueTime || "",
                     category: doc.Category || doc.category || "General",
                     goalId: doc.GoalId || doc.goalId || "",
@@ -522,7 +528,7 @@ const dbHelpers = {
                     createdAt: doc.CreatedAt || doc.createdAt || "",
                     updatedAt: doc.UpdatedAt || doc.updatedAt || ""
                 }));
-            userTasks.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            userTasks.sort((a, b) => String(b.id).localeCompare(String(a.id)));
             return userTasks;
         }
         return Array.isArray(localDb.tasks[userId]) ? localDb.tasks[userId] : [];
@@ -531,9 +537,12 @@ const dbHelpers = {
     async createTask(userId, taskData) {
         const nowIso = new Date().toISOString();
         const taskId = `TSK-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+        const user = await this.getUserById(userId);
+        const userName = user ? user.name : "";
         const task = {
             id: taskId,
             userId,
+            userName,
             title: String(taskData.title || "").trim().slice(0, 200),
             description: String(taskData.description || "").trim().slice(0, 500),
             priority: ["low", "medium", "high"].includes(taskData.priority) ? taskData.priority : "medium",
@@ -548,21 +557,18 @@ const dbHelpers = {
         };
 
         if (isCloudantConnected) {
-            await cloudantUpsertDoc(DB_TASKS, taskId, {
-                TaskId: task.id,
-                UserId: userId,
-                Title: task.title,
-                Description: task.description,
+            // Simplified Cloudant columns so first 5 alphabetical columns are: DueDate, Priority, Status, TaskName, UserId/UserName
+            const simplifiedTask = {
+                DueDate: task.dueDate || "-",
                 Priority: task.priority,
-                DueDate: task.dueDate,
-                DueTime: task.dueTime,
-                Category: task.category,
-                GoalId: task.goalId,
                 Status: task.status,
-                CompletedAt: task.completedAt,
-                CreatedAt: task.createdAt,
-                UpdatedAt: task.updatedAt
-            });
+                TaskName: task.title,
+                UserName: userName,
+                UserId: userId
+            };
+            if (task.dueTime) simplifiedTask.DueTime = task.dueTime;
+            if (task.goalId) simplifiedTask.GoalId = task.goalId;
+            await cloudantUpsertDoc(DB_TASKS, taskId, simplifiedTask);
         } else {
             if (!Array.isArray(localDb.tasks[userId])) localDb.tasks[userId] = [];
             localDb.tasks[userId].unshift(task);
@@ -576,33 +582,38 @@ const dbHelpers = {
         if (isCloudantConnected) {
             const doc = await cloudantGetDoc(DB_TASKS, taskId);
             if (!doc || (doc.UserId || doc.userId) !== userId) return null;
+            const user = await this.getUserById(userId);
+            const userName = doc.UserName || (user ? user.name : "");
             const nextStatus = updates.status !== undefined ? updates.status : (doc.Status || "pending");
+            const nextTitle = updates.title !== undefined ? String(updates.title).trim().slice(0, 200) : (doc.TaskName || doc.Title || "");
+            const nextDue = updates.dueDate !== undefined ? (String(updates.dueDate).trim().slice(0, 20) || "-") : (doc.DueDate || "-");
+            const nextPrio = updates.priority !== undefined ? updates.priority : (doc.Priority || "medium");
             const next = {
-                TaskId: taskId,
-                UserId: userId,
-                Title: updates.title !== undefined ? String(updates.title).trim().slice(0, 200) : (doc.Title || ""),
-                Description: updates.description !== undefined ? String(updates.description).trim().slice(0, 500) : (doc.Description || ""),
-                Priority: updates.priority !== undefined ? updates.priority : (doc.Priority || "medium"),
-                DueDate: updates.dueDate !== undefined ? updates.dueDate : (doc.DueDate || ""),
-                Category: updates.category !== undefined ? updates.category : (doc.Category || "General"),
+                DueDate: nextDue,
+                Priority: nextPrio,
                 Status: nextStatus,
-                CompletedAt: nextStatus === "completed" ? (updates.completedAt || doc.CompletedAt || nowIso) : null,
-                CreatedAt: doc.CreatedAt || nowIso,
-                UpdatedAt: nowIso
+                TaskName: nextTitle,
+                UserName: userName,
+                UserId: userId
             };
+            if (updates.dueTime || doc.DueTime) next.DueTime = updates.dueTime !== undefined ? updates.dueTime : doc.DueTime;
+            if (doc.GoalId) next.GoalId = doc.GoalId;
             await cloudantUpsertDoc(DB_TASKS, taskId, next);
             return {
-                id: next.TaskId,
-                userId: next.UserId,
-                title: next.Title,
-                description: next.Description,
+                id: taskId,
+                userId,
+                userName,
+                title: next.TaskName,
+                description: updates.description || "",
                 priority: next.Priority,
-                dueDate: next.DueDate,
-                category: next.Category,
+                dueDate: next.DueDate === "-" ? "" : next.DueDate,
+                dueTime: next.DueTime || "",
+                category: "General",
+                goalId: next.GoalId || "",
                 status: next.Status,
-                completedAt: next.CompletedAt,
-                createdAt: next.CreatedAt,
-                updatedAt: next.UpdatedAt
+                completedAt: nextStatus === "completed" ? nowIso : null,
+                createdAt: doc.CreatedAt || nowIso,
+                updatedAt: nowIso
             };
         }
 
@@ -646,7 +657,7 @@ const dbHelpers = {
     },
 
     // =========================================================
-    // GOALS CRUD (IBM Cloudant + Local Fallback, User-Isolated)
+    // GOALS CRUD (IBM Cloudant + Local Fallback, Simplified Columns)
     // =========================================================
     async getGoals(userId) {
         if (isCloudantConnected) {
@@ -656,15 +667,16 @@ const dbHelpers = {
                 .map(doc => ({
                     id: String(doc.GoalId || doc.id || doc._id),
                     userId: doc.UserId || doc.userId,
-                    title: doc.Title || doc.title || "",
+                    userName: doc.UserName || doc.userName || "",
+                    title: doc.GoalName || doc.Title || doc.title || "",
                     category: doc.Category || doc.category || "Personal",
-                    deadline: doc.Deadline || doc.deadline || "",
+                    deadline: (doc.Deadline && doc.Deadline !== "-") ? doc.Deadline : (doc.deadline || ""),
                     status: doc.Status || doc.status || "active",
-                    milestones: Array.isArray(doc.Milestones || doc.milestones) ? (doc.Milestones || doc.milestones) : [],
+                    milestones: Array.isArray(doc.Steps || doc.Milestones || doc.milestones) ? (doc.Steps || doc.Milestones || doc.milestones) : [],
                     createdAt: doc.CreatedAt || doc.createdAt || "",
                     updatedAt: doc.UpdatedAt || doc.updatedAt || ""
                 }));
-            userGoals.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+            userGoals.sort((a, b) => String(b.id).localeCompare(String(a.id)));
             return userGoals;
         }
         return Array.isArray(localDb.goals[userId]) ? localDb.goals[userId] : [];
@@ -673,6 +685,8 @@ const dbHelpers = {
     async createGoal(userId, goalData) {
         const nowIso = new Date().toISOString();
         const goalId = `GOL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+        const user = await this.getUserById(userId);
+        const userName = user ? user.name : "";
         const milestones = Array.isArray(goalData.milestones)
             ? goalData.milestones.map((m, idx) => (
                 typeof m === "string"
@@ -684,6 +698,7 @@ const dbHelpers = {
         const goal = {
             id: goalId,
             userId,
+            userName,
             title: String(goalData.title || "").trim().slice(0, 180),
             category: String(goalData.category || "Personal").trim().slice(0, 50),
             deadline: String(goalData.deadline || "").trim().slice(0, 20),
@@ -695,15 +710,12 @@ const dbHelpers = {
 
         if (isCloudantConnected) {
             await cloudantUpsertDoc(DB_GOALS, goalId, {
-                GoalId: goal.id,
-                UserId: userId,
-                Title: goal.title,
-                Category: goal.category,
-                Deadline: goal.deadline,
+                Deadline: goal.deadline || "-",
+                GoalName: goal.title,
                 Status: goal.status,
-                Milestones: goal.milestones,
-                CreatedAt: goal.createdAt,
-                UpdatedAt: goal.updatedAt
+                Steps: goal.milestones,
+                UserName: userName,
+                UserId: userId
             });
         } else {
             if (!Array.isArray(localDb.goals[userId])) localDb.goals[userId] = [];
@@ -718,28 +730,28 @@ const dbHelpers = {
         if (isCloudantConnected) {
             const doc = await cloudantGetDoc(DB_GOALS, goalId);
             if (!doc || (doc.UserId || doc.userId) !== userId) return null;
+            const user = await this.getUserById(userId);
+            const userName = doc.UserName || (user ? user.name : "");
             const next = {
-                GoalId: goalId,
-                UserId: userId,
-                Title: updates.title !== undefined ? String(updates.title).trim().slice(0, 180) : (doc.Title || ""),
-                Category: updates.category !== undefined ? String(updates.category).trim().slice(0, 50) : (doc.Category || "Personal"),
-                Deadline: updates.deadline !== undefined ? String(updates.deadline).trim().slice(0, 20) : (doc.Deadline || ""),
+                Deadline: updates.deadline !== undefined ? (String(updates.deadline).trim().slice(0, 20) || "-") : (doc.Deadline || "-"),
+                GoalName: updates.title !== undefined ? String(updates.title).trim().slice(0, 180) : (doc.GoalName || doc.Title || ""),
                 Status: updates.status !== undefined ? updates.status : (doc.Status || "active"),
-                Milestones: Array.isArray(updates.milestones) ? updates.milestones : (doc.Milestones || []),
-                CreatedAt: doc.CreatedAt || nowIso,
-                UpdatedAt: nowIso
+                Steps: Array.isArray(updates.milestones) ? updates.milestones : (doc.Steps || doc.Milestones || []),
+                UserName: userName,
+                UserId: userId
             };
             await cloudantUpsertDoc(DB_GOALS, goalId, next);
             return {
-                id: next.GoalId,
-                userId: next.UserId,
-                title: next.Title,
-                category: next.Category,
-                deadline: next.Deadline,
+                id: goalId,
+                userId,
+                userName,
+                title: next.GoalName,
+                category: "Personal",
+                deadline: next.Deadline === "-" ? "" : next.Deadline,
                 status: next.Status,
-                milestones: next.Milestones,
-                createdAt: next.CreatedAt,
-                updatedAt: next.UpdatedAt
+                milestones: next.Steps,
+                createdAt: doc.CreatedAt || nowIso,
+                updatedAt: nowIso
             };
         }
         const list = Array.isArray(localDb.goals[userId]) ? localDb.goals[userId] : [];
